@@ -188,7 +188,7 @@ enum Threads {
     struct Turn: Equatable { var role: String; var text: String; var ts: Double }
 
     static func dirs(_ slug: String, root: URL = Vault.root) -> [URL] {
-        let d = root.appending(path: "data/domains/\(slug)")
+        let d = Vault.agentDir(slug, root: root)
         return [d.appending(path: "memory/threads"), d.appending(path: "_threads")]
     }
 
@@ -198,6 +198,34 @@ enum Threads {
         return dirs(slug, root: root).flatMap { dir in
             ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []).filter { $0.pathExtension == "jsonl" }
         }.max { TeamActivity.modified($0) < TeamActivity.modified($1) }
+    }
+
+    /// Every thread of this teammate, newest first: its id (the file's name, the engine's session),
+    /// when it was last added to, and its first words as a title. A tag holds many conversations
+    /// (the owner, 2026-11-24: "how can I have multiple chat threads in one tag?").
+    static func all(_ slug: String, root: URL = Vault.root) -> [(id: String, at: Date, title: String)] {
+        let fm = FileManager.default
+        let named = titles(slug, root: root)
+        return dirs(slug, root: root).flatMap { dir in
+            ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(".jsonl") }.map { dir.appending(path: $0) }
+        }.map { url in
+            let id = url.deletingPathExtension().lastPathComponent
+            let said = named[id] ?? turns(Vault.read(url) ?? "").first { $0.role == "user" }.map { GlyphStudio.Turn.split($0.text).text } ?? ""
+            return (id, TeamActivity.modified(url), String(said.prefix(80)))
+        }.sorted { $0.at > $1.at }
+    }
+
+    /// The names you gave chats (`glyph-bot thread-title`), by session id.
+    static func titles(_ slug: String, root: URL = Vault.root) -> [String: String] {
+        let url = Vault.agentDir(slug, root: root).appending(path: "memory/thread-titles.json")
+        guard let d = Vault.read(url)?.data(using: .utf8) else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: d)) ?? [:]
+    }
+
+    /// One thread's file by its id, in either layout.
+    static func file(_ slug: String, id: String, root: URL = Vault.root) -> URL? {
+        guard !id.contains("/"), !id.hasPrefix(".") else { return nil }
+        return dirs(slug, root: root).map { $0.appending(path: "\(id).jsonl") }.first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     static func turns(_ text: String) -> [Turn] {
@@ -221,6 +249,9 @@ struct ChatEvent: Decodable {
     struct Step: Decodable { var id: String?; var label: String?; var status: String? }
     var step: Step?
     var access: String?
+    /// On a `bring_in` event: agents outside a team's members the message needs, and why.
+    struct BringIn: Decodable { var domains: [String]; var why: String?; var mission: String? }
+    var bringIn: BringIn?
 
     static func parse(_ line: String) -> ChatEvent? { try? JSONDecoder().decode(ChatEvent.self, from: Data(line.utf8)) }
 }
@@ -275,7 +306,7 @@ enum Answers {
 
     /// Sends a message to a teammate and waits for the turn to finish (the engine keeps the thread).
     static func tell(_ domain: String, _ text: String) async throws {
-        for try await line in Engine.lines(["chat", "--domain", domain, "--json"], stdin: Data(text.utf8)) {
+        for try await line in Engine.lines(["chat", "--domain", domain, "--json"] + ChatModel.args, stdin: Data(text.utf8)) {
             if let e = ChatEvent.parse(line), e.type == "error" { throw EngineError(message: e.error ?? "The chat failed.") }
         }
     }

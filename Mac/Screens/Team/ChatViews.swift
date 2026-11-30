@@ -1,3 +1,4 @@
+import Charts
 import AppKit
 import SwiftUI
 import GlyphCapture
@@ -12,13 +13,40 @@ struct ChatHeader<Extra: View>: View {
     let title: String
     let subtitle: String
     var mood: FaceMood = .rest
+    /// A team's members: their faces stand in for one avatar.
+    var members: [String] = []
+    /// Click the face to pick its shape.
+    var onShape: ((Look.Shape) -> Void)? = nil
+    @State private var shaping = false
     var onRole: (() -> Void)?
     var onWatch: (() -> Void)?
     @ViewBuilder var extra: Extra
 
     var body: some View {
         HStack(spacing: 12) {
-            Avatar(look: look, size: 40, mood: mood)
+            if members.count > 1 { TeamFaces(ids: members, size: 44) }
+            else {
+                Avatar(look: look, size: 40, mood: mood)
+                    .simultaneousGesture(TapGesture().onEnded { if onShape != nil { shaping = true } })
+                    .help(onShape == nil ? "" : "Change the shape")
+                    .probe("shape") { shaping = true }
+                    .popover(isPresented: $shaping, arrowEdge: .bottom) {
+                        HStack(spacing: 14) {
+                            ForEach(Look.Shape.allCases, id: \.self) { s in
+                                let pick = { onShape?(s); shaping = false }
+                                Button(action: pick) {
+                                    VStack(spacing: 6) {
+                                        Avatar(look: Look(shape: s, color: look.color, glyph: look.glyph), size: 48)
+                                            .overlay { if s == look.shape { Circle().strokeBorder(Ink.green, lineWidth: 2.5).padding(-5) } }
+                                        Text(s.name).font(.ui(12)).foregroundStyle(Ink.secondary)
+                                    }
+                                }
+                                .buttonStyle(.plain).probe("shape:\(s.rawValue)", action: pick)
+                            }
+                        }
+                        .padding(18)
+                    }
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.ui(15, .semibold))
                 Text(subtitle).font(.ui(12)).foregroundStyle(Color(hex: 0x7A7F7B)).lineLimit(1)
@@ -37,6 +65,118 @@ struct ChatHeader<Extra: View>: View {
         .padding(.horizontal, 22)
         .frame(height: 62)
         .overlay(alignment: .bottom) { Rectangle().fill(Ink.line).frame(height: 1) }
+    }
+}
+
+/// The chats column folded: a strip with the way back at the top; Cmd-N still starts a chat.
+struct FoldedChats: View {
+    let show: () -> Void
+    let new: () -> Void
+    var body: some View {
+        VStack {
+            RoundIcon(symbol: "sidebar.left", label: "Show the chats", id: "chats.expand", action: show)
+                .padding(.top, 15)
+            Spacer()
+        }
+        .frame(width: 56)
+        .background(Ink.surface)
+        .overlay(alignment: .trailing) { Rectangle().fill(Ink.line).frame(width: 1) }
+        .background { Button("", action: new).keyboardShortcut("n", modifiers: .command).opacity(0) }
+    }
+}
+
+/// The second column (the owner, 2026-11-26: "shouldn't there be a second nav bar for the threads?"):
+/// the agent's chats, newest first, beside the conversation, with New chat (Cmd-N) on top.
+struct ChatList: View {
+    let chats: ChatsMenu
+    /// Folds the column to a strip; the control sits in the header's left corner, New chat in the right.
+    let hide: () -> Void
+    /// The chat being renamed, and the words so far.
+    @State private var renaming: String?
+    @State private var newName = ""
+    @FocusState private var naming: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Button(action: hide) {
+                    Image(systemName: "sidebar.left").font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.secondary)
+                        .frame(width: 26, height: 22).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("Hide the chats").accessibilityLabel("Hide the chats")
+                .probe("chats.collapse", action: hide)
+                Text("Chats").font(.ui(15, .semibold))
+                if chats.past.count > 1 { Text("\(chats.past.count)").font(.ui(13)).foregroundStyle(Ink.tertiary) }
+                Spacer()
+                RoundIcon(symbol: "square.and.pencil", label: "New chat") { chats.pick(nil) }
+                    .keyboardShortcut("n", modifiers: .command)
+            }
+            .padding(.horizontal, 16).frame(height: 62)
+            .overlay(alignment: .bottom) { Rectangle().fill(Ink.line).frame(height: 1) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    // The chat you are in is listed before the engine has written it down.
+                    if !chats.past.contains(where: { $0.id == chats.current }) {
+                        row(title: chats.opening ?? "New chat", when: "Now", on: true) { }
+                    }
+                    ForEach(chats.past, id: \.id) { c in
+                        if renaming == c.id {
+                            // Double-click or Rename: the name in place, Return keeps it, Escape doesn't.
+                            TextField("", text: $newName, prompt: Text("Name this chat"))
+                                .textFieldStyle(.plain).font(.ui(13.5, .semibold)).focused($naming)
+                                .padding(.horizontal, 12).frame(height: 44)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Ink.green, lineWidth: 1.5))
+                                .onSubmit { chats.rename(c.id, newName); renaming = nil }
+                                .onExitCommand { renaming = nil }
+                                .onAppear { naming = true }
+                                .probeField("rename:\(c.id)", text: $newName, submit: { chats.rename(c.id, newName); renaming = nil })
+                        } else {
+                            let start = { newName = c.title; renaming = c.id }
+                            row(title: c.title.nonEmpty ?? "A chat", when: TeamActivity.stamp(c.at), on: c.id == chats.current) { chats.pick(c.id) }
+                                .simultaneousGesture(TapGesture(count: 2).onEnded(start))
+                                .contextMenu { Button("Rename", action: start) }
+                                .probe("thread:\(c.id)") { chats.pick(c.id) }
+                                .probe("rename-thread:\(c.id)", action: start)
+                        }
+                    }
+                }
+                .padding(8)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .frame(width: 248)
+        .background(Ink.surface)
+        .overlay(alignment: .trailing) { Rectangle().fill(Ink.line).frame(width: 1) }
+    }
+
+    private func row(title: String, when: String, on: Bool, pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.ui(13.5, on ? .semibold : .regular)).foregroundStyle(Ink.text).lineLimit(2)
+                Text(when).font(.ui(11.5)).foregroundStyle(Ink.tertiary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(on ? Ink.chip : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The chats one agent holds, newest first, and what picking one does (nil is a new chat).
+struct ChatsMenu {
+    var past: [(id: String, at: Date, title: String)]
+    var current: String?
+    var pick: (String?) -> Void
+    /// Names a chat (an empty name puts its first words back).
+    var rename: (String, String) -> Void = { _, _ in }
+    /// The first words of the open chat, for its row while it is new.
+    var opening: String? = nil
+
+    /// "Plan the Lisbon week · Nov 24".
+    static func label(_ c: (id: String, at: Date, title: String)) -> String {
+        let t = c.title.nonEmpty.map { $0.count > 48 ? String($0.prefix(47)) + "…" : $0 } ?? "A chat"
+        return "\(t) · \(c.at.formatted(.dateTime.month(.abbreviated).day()))"
     }
 }
 
@@ -89,8 +229,20 @@ struct ChatBubble<Accessory: View>: View {
                 // CSS line-height 1.5: half the leading above and below each line box.
                 if let from { Text(from).font(.ui(12)).foregroundStyle(Ink.tertiary).padding(.top, -1).padding(.bottom, 11) }
                 if !text.isEmpty || !streaming {
-                    Text(Self.inline(text)).font(.ui(15)).lineSpacing(4.5).foregroundStyle(failed ? Ink.warn : Ink.text)
-                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.bottom, 4.5)
+                    // Prose with names linked, and any Markdown table drawn as a table.
+                    ForEach(Array(ReplyBlocks.split(text).enumerated()), id: \.offset) { _, b in
+                        switch b {
+                        case .prose(let t):
+                            Self.rich(t).font(.ui(15)).lineSpacing(4.5).foregroundStyle(failed ? Ink.warn : Ink.text)
+                                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.bottom, 4.5)
+                        case .table(let rows): ReplyTable(rows: rows, rich: Self.rich, surface: Ink.surface).padding(.vertical, 6)
+                        case .chart(let spec): ReplyChart(spec: spec, tint: Ink.green, surface: Ink.surface).padding(.vertical, 6)
+                        }
+                    }
+                    .environment(\.openURL, OpenURLAction { url in
+                        guard url.scheme == "glyph-bot", url.host() == "chat" else { return .systemAction }
+                        AppModel.shared.go(.chat(url.lastPathComponent)); return .handled
+                    })
                 }
                 if streaming && text.isEmpty { FaceFeatures(mood: .thinking, size: 30, ink: Ink.secondary).padding(.vertical, -2) }
                 else if streaming { TypingDots().padding(.top, 6) }
@@ -112,11 +264,58 @@ extension ChatBubble {
     /// "#" headings as bold lines, numbered lines kept, line breaks kept.
     static func inline(_ s: String) -> AttributedString { ReplyText.attributed(s) }
 
+    /// The reply as Text, every agent or team it names in office green, bold, with its icon, and a
+    /// link that opens that chat (the owner, 2026-11-26: "highlighting them with proper hyperlink and icons").
+    static func rich(_ s: String) -> Text {
+        ReplyText.linked(inline(s), names: AppModel.shared.team.map { ReplyText.Name(name: $0.name, id: $0.id, icon: model($0)) }, tint: Ink.greenText)
+    }
+
+    /// The icon a name wears: a team's people, an agent's own domain mark.
+    private static func model(_ t: Teammate) -> String? {
+        if AppModel.shared.team(t.id) != nil { return "person.3.fill" }
+        let g = t.look.glyph
+        return NSImage(systemSymbolName: g, accessibilityDescription: nil) != nil && g != "circle.grid.2x2" ? g : "person.crop.circle.fill"
+    }
+
 }
 
 extension ChatBubble where Accessory == EmptyView {
     init(text: String, side: Side = .them, from: String? = nil, failed: Bool = false, streaming: Bool = false) {
         self.init(text: text, side: side, from: from, failed: failed, streaming: streaming) { EmptyView() }
+    }
+}
+
+/// While a reply has not started: the agent's face in its own colour, thinking, beside what it is
+/// doing in a soft wash of that colour, with dots that rise in turn (the owner, 2026-11-26: "dont just have
+/// a black thinking bot. it's not colorful or sophisticated").
+struct ThinkingRow: View {
+    /// How high dot i stands at time t: each rises in turn, about once a second.
+    static func rise(_ t: Double, _ i: Int) -> Double { max(0, sin(t * 2 * Double.pi / 1.1 - Double(i) * 0.9)) }
+    let look: Look
+    var label: String = "Thinking"
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        let hue = FacePalette.hue(base: look.color)
+        let ink = FacePalette.color(hue.base)
+        HStack(spacing: 12) {
+            Avatar(look: look, size: 36, mood: .thinking)
+            Text(label).font(.ui(14, .medium)).foregroundStyle(Ink.text).lineLimit(1)
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { t in
+                let now = t.date.timeIntervalSinceReferenceDate
+                HStack(spacing: 4) {
+                    ForEach(0..<3) { i in
+                        let k: Double = still ? 0 : Self.rise(now, i)
+                        Circle().fill(FacePalette.gradient(hue)).frame(width: 7, height: 7)
+                            .offset(y: CGFloat(-4 * k)).opacity(0.45 + 0.55 * k)
+                    }
+                }
+            }
+        }
+        .padding(.leading, 6).padding(.trailing, 18).padding(.vertical, 6)
+        .background(Capsule().fill(ink.opacity(0.12)).overlay(Capsule().strokeBorder(ink.opacity(0.28), lineWidth: 1)))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityIdentifier("thinking")
     }
 }
 
@@ -271,7 +470,11 @@ struct Composer: View {
     var busy = false
     var others: [Teammate] = []
     @Binding var bringIn: [String]
+    /// Who `@` can name here (every agent but this one, and every team).
+    var mentionable: [Mentions.Candidate] = []
     var files: Binding<[Pending]> = .constant([])
+    /// Start a goal (Muse's seven), from the + menu.
+    var startGoal: ((GoalIntake.Category) -> Void)? = nil
     let send: () -> Void
     @FocusState private var focused: Bool
 
@@ -311,7 +514,7 @@ struct Composer: View {
                 HStack(spacing: 6) {
                     ForEach(bringIn, id: \.self) { id in
                         Button { bringIn.removeAll { $0 == id } } label: {
-                            Label("With \(others.first { $0.id == id }?.name ?? id)", systemImage: "xmark").labelStyle(TrailingIcon())
+                            Label("With \(others.first { $0.id == id }?.name ?? AppModel.shared.name(id))", systemImage: "xmark").labelStyle(TrailingIcon())
                                 .font(.ui(12.5, .medium)).padding(.horizontal, 10).frame(height: 26).background(Capsule().fill(Ink.chip))
                         }
                         .buttonStyle(.plain).probe("without:\(id)") { bringIn.removeAll { $0 == id } }
@@ -320,10 +523,36 @@ struct Composer: View {
                 }
                 .column()
             }
+            if let typed = Mentions.typing(text) {
+                let found = Mentions.suggest(typed, from: mentionable)
+                if !found.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(found, id: \.self) { c in
+                            let pick = {
+                                text = Mentions.complete(text, with: c)
+                                for id in c.ids where !bringIn.contains(id) { bringIn.append(id) }
+                                focused = true
+                            }
+                            Button(action: pick) {
+                                Text("@\(c.handle)").font(.ui(13, .medium)).foregroundStyle(Ink.greenText)
+                                    .padding(.horizontal, 10).frame(height: 28).background(Capsule().fill(Ink.greenSoft)).contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain).help(c.ids.count > 1 ? "\(c.name), the whole team" : c.name).probe("mention:\(c.handle)", action: pick)
+                        }
+                        Spacer()
+                    }
+                    .column()
+                }
+            }
             HStack(spacing: 10) {
                 Menu {
                     Button("Photo or file…") { pickFiles() }
                     Button("Paste image") { pasteImage() }.disabled(NSPasteboard.general.canReadObject(forClasses: [NSImage.self]) == false)
+                    if let startGoal {
+                        Menu("Start a goal") {
+                            ForEach(GoalIntake.categories) { c in Button(c.title) { startGoal(c) } }
+                        }
+                    }
                     Section("Bring in a teammate") {
                         ForEach(others) { t in
                             Button(t.name) { if !bringIn.contains(t.id) { bringIn.append(t.id) } }
@@ -460,3 +689,4 @@ struct AttachmentStrip: View {
         }
     }
 }
+

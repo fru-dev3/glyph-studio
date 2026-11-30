@@ -165,27 +165,55 @@ struct SourceChips: View {
     let available: Set<SourceID>
     let toggle: (SourceID) -> Void
 
-    var body: some View {
-        HStack(spacing: 6) {
-            Text("Reads").font(.ui(12)).foregroundStyle(Ink.tertiary)
-            ForEach(SourceID.allCases.filter { $0 != .vault }) { s in
-                let on = lit.contains(s), can = available.contains(s)
-                Button { toggle(s) } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: s.symbol).font(.system(size: 10.5, weight: .semibold))
-                        Text(s.chip).font(.ui(12, on ? .semibold : .medium))
-                    }
-                    .foregroundStyle(on ? Ink.greenText : (can ? Ink.secondary : Ink.tertiary))
-                    .padding(.horizontal, 9).frame(height: 24)
-                    .background(Capsule().fill(on ? Ink.greenSoft : Ink.chip))
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain).disabled(!can)
-                .help(can ? (on ? "\(s.title) goes with this message" : "Read \(s.title) for this message") : "\(s.title) is off or has no data. See Sources.")
-                .probe("reads:\(s.rawValue)") { toggle(s) }
-            }
-            Spacer()
+    // Each source wears its own colour from the faces' palette, so the row reads at a glance and a
+    // lit source is plain to see (the owner, 2026-11-26: the grey row looked "not properly aligned", not
+    // colourful and "very suffocated").
+    static func hue(_ s: SourceID) -> FacePalette.Hue {
+        let name: String = switch s {
+        case .well: "coral"
+        case .time: "azure"
+        case .jot: "violet"
+        case .entities: "pink"
+        case .omega: "teal"
+        case .vault: "indigo"
         }
-        .column()
+        return FacePalette.hues.first { $0.name == name } ?? FacePalette.lead
+    }
+
+    var body: some View {
+        // Whole names when they fit; on a narrow window each chip keeps its icon and colour and the
+        // name moves to the tooltip, never cut to "W..." (pictured 2026-11-26 with the Chats column).
+        ViewThatFits(in: .horizontal) { row(named: true); row(named: false) }
+            .column()
+    }
+
+    private func row(named: Bool) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text("Reads").font(.ui(12.5, .medium)).foregroundStyle(Ink.tertiary).padding(.trailing, 2).fixedSize()
+            ForEach(SourceID.allCases.filter { $0 != .vault }) { s in chip(s, named: named).fixedSize() }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func chip(_ s: SourceID, named: Bool = true) -> some View {
+        let on = lit.contains(s), can = available.contains(s)
+        let h = Self.hue(s)
+        let tint = Color(hex: h.base, dark: h.top)
+        return Button { toggle(s) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: s.symbol).font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(can ? tint : Ink.tertiary)
+                if named { Text(s.chip).font(.ui(13, on ? .semibold : .medium))
+                    .foregroundStyle(on ? Color(hex: h.deep, dark: h.top) : (can ? Ink.secondary : Ink.tertiary)) }
+            }
+            .padding(.horizontal, 12).frame(height: 30)
+            .background(Capsule().fill(on ? tint.opacity(0.14) : Ink.surface))
+            .overlay(Capsule().strokeBorder(on ? tint.opacity(0.45) : Ink.border, lineWidth: 1))
+            .opacity(can ? 1 : 0.55)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).disabled(!can)
+        .help(can ? (on ? "\(s.title) goes with this message" : "Read \(s.title) for this message") : "\(s.title) is off or has no data. See Sources.")
+        .probe("reads:\(s.rawValue)") { toggle(s) }
     }
 }

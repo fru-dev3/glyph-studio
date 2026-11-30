@@ -12,6 +12,8 @@ enum Attachments {
 
     static func folder(_ agent: String, root: URL = Vault.root, day: Date = AppClock.now) -> URL {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        // A team's files go in its own folder (`data/missions/<slug>/files/`), never a made-up domain.
+        if let team = Teams.slug(agent) { return root.appending(path: "data/missions/\(safe(team))/files/attachments/\(f.string(from: day))") }
         return root.appending(path: "data/domains/\(safe(agent))/source/attachments/\(f.string(from: day))")
     }
 

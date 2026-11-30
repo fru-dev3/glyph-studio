@@ -220,6 +220,9 @@ enum Sources {
         }
         let allowed = enabled().intersection(chosen.union([.vault]))
         if allowed.contains(.vault) { for (title, url, text) in vaultExcerpts(agent: agent, root: root) { add(.vault, title, url, text) } }
+        // A tag's agent reads what every Glyph app logged under it (the owner, 2026-11-24: "I've been logging
+        // stool in the well app. Why is this chat not seeing that"). Always, whatever the question says.
+        if let (title, url, text) = taggedExcerpt(agent: agent, root: root) { add(.vault, title, url, text) }
         if allowed.contains(.well) {
             let folder = root.appending(path: SourceID.well.folder)
             add(.well, "Glyph Well, the last 14 days", folder, WellReader.digest(folder, now: now))
@@ -268,6 +271,81 @@ enum Sources {
             if !open.isEmpty { out.append(("\(label(agent)) open tasks", tasks, open.joined(separator: "\n"))) }
         }
         return out
+    }
+
+    /// The Glyph apps whose plain lines (`data/apps/<app>/**.jsonl`) can carry a tag or a kind.
+    static let taggedApps = ["well", "time", "wealth", "life", "travel", "omega", "crm", "connect", "jot", "native"]
+
+    /// "Real Estate" -> "real-estate", GlyphTag.slug's twin, so a tag matches however it was spelled.
+    static func slug(_ s: String) -> String {
+        s.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
+            .split(separator: "-").joined(separator: "-")
+    }
+
+    /// Every app line filed under this agent's tag: its `tags` hold the tag (folder, name or alias), or
+    /// its `kind` / `category` / `project` is it. Last line per id wins and a delete takes it back, as
+    /// each app reads its own. Counted here from the files, so the agent never quotes the tag page's
+    /// `mention_count`, which is written once when the page is made and kept up by nothing.
+    /// nil when the agent is not a tag or nothing is filed under it.
+    static func taggedExcerpt(agent: String, root: URL, limit: Int = 40) -> (String, URL, String)? {
+        let fm = FileManager.default
+        let page = ["data/tags", "data/domains"].map { root.appending(path: "\($0)/\(agent)/entity.md") }
+            .first { fm.fileExists(atPath: $0.path) }
+        guard let page, let text = Vault.read(page) else { return nil }
+        var front: [String: String] = [:]
+        if text.hasPrefix("---\n"), let end = text.dropFirst(4).range(of: "\n---") {
+            for line in text[text.index(text.startIndex, offsetBy: 4)..<end.lowerBound].split(separator: "\n") {
+                let kv = line.split(separator: ":", maxSplits: 1)
+                if kv.count == 2 { front[kv[0].trimmingCharacters(in: .whitespaces)] = kv[1].trimmingCharacters(in: .whitespaces) }
+            }
+        }
+        func list(_ v: String?) -> [String] {
+            guard let v, let d = v.data(using: .utf8), let a = try? JSONSerialization.jsonObject(with: d) as? [String] else { return [] }
+            return a
+        }
+        let name = (front["name"] ?? agent).trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+        let keys = Set(([agent, name] + list(front["aliases"])).map(slug).filter { !$0.isEmpty })
+        let linked = list(front["apps"])
+        let apps = linked + taggedApps.filter { !linked.contains($0) }
+        struct Hit { var app: String; var at: String; var line: [String: Any] }
+        var hits: [String: Hit] = [:], gone: Set<String> = []
+        for app in apps {
+            let dir = root.appending(path: "data/apps/\(app)")
+            // atPath, not at: data/apps/<app> can sit behind a link, and URL listing returns nothing there.
+            let files = (fm.enumerator(atPath: dir.path)?.allObjects as? [String] ?? []).filter { $0.hasSuffix(".jsonl") }.sorted()
+            for f in files {
+                for raw in (Vault.read(dir.appending(path: f)) ?? "").split(separator: "\n") {
+                    guard let o = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else { continue }
+                    let id = (o["id"] as? String).map { "\(app):\($0)" } ?? "\(app):\(f):\(hits.count)"
+                    if (o["event"] as? String) == "delete" { gone.insert(id); hits[id] = nil; continue }
+                    let tags = (o["tags"] as? [String]) ?? (o["tags"] as? String).map { [$0] } ?? []
+                    let named = ["kind", "category", "project", "tag"].compactMap { o[$0] as? String }
+                    guard !keys.isDisjoint(with: (tags + named).map(slug)) else { continue }
+                    let at = (o["at"] as? String) ?? (o["ts"] as? String) ?? (o["start"] as? String) ?? ""
+                    gone.remove(id)
+                    hits[id] = Hit(app: app, at: at, line: o)
+                }
+            }
+        }
+        let all = hits.values.sorted { $0.at < $1.at }
+        guard !all.isEmpty else { return nil }
+        let perApp = Dictionary(grouping: all, by: \.app).map { "\(label($0.key)) \($0.value.count)" }.sorted().joined(separator: ", ")
+        var out = "\(all.count) entries filed under #\(name) in your Glyph apps (\(perApp)), counted from the files"
+        out += ", from \(all.first!.at.prefix(10)) to \(all.last!.at.prefix(10)). The tag page's mention_count is not kept up to date; use these.\n"
+        let levels = all.compactMap { $0.line["level"] as? Int }
+        if !levels.isEmpty {
+            let counts = Dictionary(grouping: levels, by: { $0 }).sorted { $0.key < $1.key }.map { "level \($0.key): \($0.value.count)" }
+            out += "Levels logged: " + counts.joined(separator: ", ") + ".\n"
+        }
+        out += "The newest \(min(limit, all.count)):\n"
+        for h in all.suffix(limit) {
+            let o = h.line
+            let bits: [String?] = [String(h.at.prefix(16)).replacingOccurrences(of: "T", with: " "), label(h.app),
+                        o["kind"] as? String, o["name"] as? String, (o["level"] as? Int).map { "level \($0)" },
+                        (o["said"] as? String ?? o["detail"] as? String ?? o["note"] as? String).map { String($0.prefix(160)) }]
+            out += "- " + bits.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") + "\n"
+        }
+        return ("#\(name) across your apps", root.appending(path: "data/apps"), out)
     }
 
     // MARK: helpers

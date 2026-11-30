@@ -117,51 +117,50 @@ struct SectionLabel: View {
 
 /// How a teammate looks: a shape, a colour, a glyph. Stored in the domain's manifest.json (`studio`).
 struct Look: Codable, Hashable {
-    enum Shape: String, Codable, CaseIterable { case circle, squircle, leaf, drop, square }
+    enum Shape: String, Codable, CaseIterable {
+        case circle, squircle, leaf, drop, square
+        var name: String { ["circle": "Round", "squircle": "Rounded", "leaf": "Leaf", "drop": "Bubble", "square": "Square"][rawValue]! }
+    }
     var shape: Shape
     var color: UInt32
     var glyph: String // an SF Symbol name, or "figure" for the chief of staff's petroglyph
 
-    /// Green and grey, nothing else (the owner, 2026-11-07): office green for the one who runs the team, a
-    /// family grey for every other agent. A face reads by its shape and its mark, not by a hue, and six
-    /// colours competing with the accent made the rail look like a toy. A manifest that still stores a
-    /// retired hue keeps working: `settled(_:)` below brings it onto this list.
-    static let palette: [UInt32] = [0x008000, 0x2C2C2E, 0x3A3A3C, 0x48484C, 0x56565B, 0x6E6E73]
+    /// Faces, three rulings. 2026-11-07 (the owner): green and grey only, office green for the one who runs
+    /// the team and a family grey for every other agent, because six loose hues competing with the
+    /// accent looked like a toy box. 2026-11-21 morning (the owner, on the rail: "why grayscale colors here.
+    /// looks bad."): every face office green. 2026-11-21 evening (the owner: "don't like this design. it's not
+    /// creative, colorful and amazing like Dots, Grok Bot, Muse, etc."): every agent its own rich colour,
+    /// which is the rule now. Not loose hues: one set of twelve (`FacePalette`, Shared/TileLight.swift),
+    /// each a lit gradient solved to the same contrast with white, so twenty of them read as one family.
+    /// The chief of staff alone wears office green, with a ring. Gold never. The rest of the app's
+    /// chrome stays the family look (office green accent, greys).
+    static let green: UInt32 = FacePalette.lead.base
 
-    /// A colour a manifest stored before green and grey, brought onto the palette. The ink that stood
-    /// for the lead tile becomes the accent; any other retired hue lands on a grey, the same one
-    /// every launch, so the rail does not reshuffle. Settled once, where a manifest is read
-    /// (`AppModel.look(for:)`); nothing downstream needs to know a hue ever existed.
-    static func settled(_ color: UInt32) -> UInt32 {
-        if palette.contains(color) { return color }
-        if color == 0x111111 { return 0x008000 }
-        // The channels are folded rather than taken modulo whole, because the retired hues are
-        // close together in their low byte and a plain modulo put eight of them on two shades.
-        let greys = Array(palette.dropFirst())
-        let mixed = ((color >> 16) & 0xFF) &+ ((color >> 8) & 0xFF) &* 3 &+ (color & 0xFF) &* 7
-        return greys[Int(mixed % UInt32(greys.count))]
-    }
+    /// The colour an agent wears, from what its manifest stores and its folder name: a palette colour
+    /// it chose is kept; anything else (a grey of 2026-11-07, the green of 2026-11-21 morning, a hue
+    /// retired before that, the old lead ink 111111) becomes its area's hue. No manifest in a vault
+    /// needs rewriting. Settled once, where a manifest is read (`Teammate.look(for:)`).
+    static func settled(_ color: UInt32?, slug: String) -> UInt32 { FacePalette.hue(for: slug, stored: color).base }
 }
 
 /// The coloured shape that stands for a teammate (Grok Bot's idea), with a living face on it
-/// (Shared/Face.swift): it reacts to what the agent is doing. The chief of staff is office green.
+/// (GlyphCapture's Face.swift): it reacts to what the agent is doing. Each agent wears its own hue from
+/// `FacePalette`, the chief of staff office green with a ring (2026-11-21).
 struct Avatar: View {
     let look: Look
     var size: CGFloat = 44
     var mood: FaceMood = .rest
+    /// A face lights up when the pointer is on it.
+    @State private var over = false
 
     var body: some View {
-        shape.fill(Color(fixed: look.color))
-            .frame(width: size, height: size)
+        // No mark over the eyes (the owner, 2026-11-26: "not clean or premium ... you already have the
+        // names"): the colour, the shape and the living face say who it is.
+        FaceTileBackground(shape: shape, hue: FacePalette.hue(base: look.color), size: size)
             .overlay {
-                // The agent's own mark on its forehead (its domain's line icon), the face below it.
-                if TeamGlyph.drawn.contains(look.glyph) {
-                    let m = (size * 0.24).rounded()
-                    TeamGlyph(name: look.glyph).stroke(.white.opacity(0.92), style: StrokeStyle(lineWidth: max(1, 3.6 * m / 40), lineCap: .round, lineJoin: .round))
-                        .frame(width: m, height: m).offset(y: -size * 0.27)
-                }
-                FaceFeatures(mood: mood, size: size, seed: FaceMood.seed(look.glyph + String(look.color)))
+                FaceFeatures(mood: over && mood == .rest ? .happy : mood, size: size, seed: FaceMood.seed(look.glyph + look.shape.rawValue))
             }
+            .onHover { over = $0 }
             .accessibilityHidden(true)
     }
 
@@ -256,6 +255,8 @@ struct RoundIcon: View {
     let symbol: String
     let label: String
     var size: CGFloat = 32
+    /// The test id, when the label is a sentence.
+    var id: String? = nil
     let action: () -> Void
     var body: some View {
         Button(action: action) {
@@ -263,7 +264,7 @@ struct RoundIcon: View {
                 .frame(width: size, height: size).background(Circle().fill(Ink.chip)).contentShape(Circle())
         }
         .buttonStyle(.plain).help(label).accessibilityLabel(label)
-        .probe(label, action: action)
+        .probe(id ?? label, action: action)
     }
 }
 
@@ -285,9 +286,10 @@ struct Toggle38: View {
     var body: some View {
         Button { isOn.toggle() } label: {
             ZStack(alignment: isOn ? .trailing : .leading) {
-                Capsule().fill(isOn ? Ink.green : Color(hex: 0xD6D9D5)).frame(width: 38, height: 22)
-                Circle().fill(.white).frame(width: 18, height: 18).padding(2)
+                Capsule().fill(isOn ? Ink.green : Color(hex: 0xD6D9D5, dark: 0x48484A)).frame(width: 38, height: 22)
+                Circle().fill(.white).frame(width: 18, height: 18).padding(2).shadow(color: .black.opacity(0.18), radius: 1.5, y: 1)
             }
+            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: isOn)
         }
         .buttonStyle(.plain).accessibilityLabel(label).accessibilityValue(isOn ? "on" : "off")
         .probe(label) { isOn.toggle() }

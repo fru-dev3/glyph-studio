@@ -194,7 +194,7 @@ struct WatchWorkScreen: View {
         Task {
             struct Told: Decodable { var reply: String? }
             do {
-                let r = try await Engine.json(["tell", text, "--domain", domain, "--surface", "desktop"], as: Told.self)
+                let r = try await Engine.json(["tell", text, "--domain", domain, "--surface", "desktop"] + (await Turn.thisMac()), as: Told.self)
                 told.append((text, r.reply ?? "Filed."))
             } catch { problem = "Couldn't tell \(name): \(error.localizedDescription)" }
         }

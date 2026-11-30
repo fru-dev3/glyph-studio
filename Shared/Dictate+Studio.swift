@@ -9,8 +9,13 @@ enum StudioMic {
 
 extension View {
     /// A mic at the field's trailing edge (GlyphCapture's `.dictatable`, with a name for tests).
-    func studioDictatable(_ text: Binding<String>, id: String = "field") -> some View {
+    /// No mic on the Mac (the owner, 2026-11-26: Glyph Jot types into any field there); the iPhone keeps it.
+    @ViewBuilder func studioDictatable(_ text: Binding<String>, id: String = "field") -> some View {
+        #if os(macOS)
+        self
+        #else
         HStack(alignment: .center, spacing: 6) { self; FieldMic(text: text, id: id) }
+        #endif
     }
 }
 
@@ -26,6 +31,14 @@ struct Mic: View {
     @State private var before = ""
 
     var body: some View {
+        #if os(macOS)
+        EmptyView() // Glyph Jot types into the box on the Mac (the owner, 2026-11-26)
+        #else
+        button
+        #endif
+    }
+
+    private var button: some View {
         Button {
             if !dictation.on { before = text.trimmingCharacters(in: .whitespacesAndNewlines) }
             dictation.toggle()

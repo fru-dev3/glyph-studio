@@ -1,8 +1,9 @@
 import SwiftUI
+import GlyphCapture
 
 /// Settings, a sheet over the app: which vault and engine, the three privacy switches (they write
 /// Studio's Privacy flags, which every engine call reads), the chief of staff's name (`chief set-name`)
-/// and the spending line agents ask before crossing (`chief set usd`). Done goes back.
+/// and the spending line agents ask before crossing (`chief set usd`). The foot's X, Back at the top of the sidebar, or Esc goes back.
 struct SettingsScreen: View {
     @Environment(AppModel.self) private var model
     @State private var engine = ""
@@ -13,18 +14,20 @@ struct SettingsScreen: View {
     @State private var flags = (bunker: Privacy.bunker, lock: Privacy.vaultLock, draft: Privacy.draftOnly)
     @State private var phone = PhoneLink.wanted
     @State private var models = ""
+    @State private var chatModel = ChatModel.current.id
+    // The coffee bar at the sidebar foot (GlyphSupportRow); the owner, 2026-11-27: every app can hide it.
+    @AppStorage(GlyphSupportRow.shownKey) private var support = true
 
     var body: some View {
-        MorePanel(dim: false) {
+        MorePanel {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("Settings").font(.ui(17, .semibold))
-                    Spacer()
-                    MoreTextButton(title: "Done") { model.go(model.previous ?? .chat(AppModel.chiefID)) }
-                }
+                // The way back is GlyphSettingsBack at the top of the sidebar; here only when the sidebar is folded.
+                if !model.railOpen { GlyphSettingsBack(app: "Glyph Bot") { model.leaveSettings() }.probe("settings.back") { model.leaveSettings() }.padding(.horizontal, -12) }
+                Text("Settings").font(.ui(17, .semibold))
                 header("Vault")
                 linkRow("Vault", value: Vault.isDemo ? "Demo vault" : "Your vault") { model.go(.sources("vault")) }
                 row("Engine", value: engine)
+                modelRow
                 row("Models", value: models)
                 row("Glyph Bot", value: Self.appVersion)
                 header("Privacy")
@@ -38,6 +41,8 @@ struct SettingsScreen: View {
                     toggle("Answer the iPhone", PhoneLink.shared.running ? "Over Tailscale only, port \(PhoneLink.shared.port)" : (PhoneLink.shared.problem ?? "Over Tailscale only. macOS asks once: choose Allow"),
                            isOn: Binding(get: { phone }, set: { PhoneLink.set(on: $0); phone = $0 }))
                 }
+                header("Sidebar")
+                toggle("Show the Buy me a coffee button", "Everything in Glyph stays free either way", isOn: $support)
                 header("Agents")
                 editable("Chief of staff", key: "name", value: model.chiefName, prompt: "A name")
                 editable("Ask before spending over", key: "usd", value: usd.map(Self.dollars) ?? "", prompt: "Dollars")
@@ -53,6 +58,31 @@ struct SettingsScreen: View {
         HStack(spacing: 12) { content() }
             .padding(.vertical, 13)
             .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: 0xF0F1EF)).frame(height: 1) }
+    }
+
+    /// One model for every chat: Best (the engine's newest, most capable pick) or one you choose.
+    private var modelRow: some View {
+        line {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Model").font(.ui(14.5, .medium))
+                Text("Every chat, here and on the iPhone").font(.ui(12.5)).foregroundStyle(Color(hex: 0x7A7F7B))
+            }
+            Spacer()
+            Menu {
+                ForEach(ChatModel.offered, id: \.self) { c in
+                    Button { ChatModel.current = c; chatModel = c.id } label: {
+                        if c.id == chatModel { Label(c.name, systemImage: "checkmark") } else { Text(c.name) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(ChatModel.all.first { $0.id == chatModel }?.name ?? "Best available").font(.ui(13.5))
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(Color(hex: 0x6B706C))
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().probe("settings:Model") {}
+        }
     }
 
     private func row(_ k: String, value: String) -> some View {
@@ -142,7 +172,7 @@ struct SettingsScreen: View {
                 let r = try await Engine.json(["chief", "set", "usd", Self.dollars(n).dropFirst().description], as: ChiefLimits.self)
                 usd = r.limits?.usd ?? n
             }
-            editing = nil; problem = nil
+            if editing == key { editing = nil }; problem = nil   // another row may have opened while this one saved
         } catch { problem = error.localizedDescription }
     }
 

@@ -136,6 +136,8 @@ enum Engine {
     /// `chief show --json` reads `chief-show.json`; a stream reads `<verb>.ndjson`.
     static func fixtureName(_ args: [String], stream: Bool = false) -> String {
         let words = args.prefix { !$0.hasPrefix("-") }.prefix(2)
+        // A test can stage its own reply stream: STUDIO_CHAT_FIXTURE=chat-rich.ndjson.
+        if stream, words.first == "chat", let f = env["STUDIO_CHAT_FIXTURE"] { return f }
         return words.joined(separator: "-") + (stream ? ".ndjson" : ".json")
     }
 
@@ -337,4 +339,31 @@ extension String {
 
 extension Array where Element: Hashable {
     func uniqued() -> [Element] { var seen = Set<Element>(); return filter { seen.insert($0).inserted } }
+}
+
+/// The one model every chat runs on (Settings, Model), on the Mac and for the iPhone it answers.
+/// Empty means Best: the engine's own pick, its newest Claude Opus when Claude is here. If the chosen
+/// one is missing, the engine answers with the next one it has (glyph-engine pickCli).
+enum ChatModel {
+    struct Choice: Hashable { let id: String; let name: String; let cli: String; let model: String }
+    static let all: [Choice] = [
+        Choice(id: "", name: "Best available", cli: "", model: ""),
+        Choice(id: "claude:claude-opus-5-5", name: "Claude Opus 5.5", cli: "claude", model: "claude-opus-5-5"),
+        Choice(id: "claude:claude-sonnet-5", name: "Claude Sonnet 5", cli: "claude", model: "claude-sonnet-5"),
+        Choice(id: "codex:gpt-6-astra", name: "GPT-6 Astra", cli: "codex", model: "gpt-6-astra"),
+        Choice(id: "ollama:", name: "Local (Ollama)", cli: "ollama", model: ""),
+    ]
+    /// The choices whose program is on this Mac.
+    static var offered: [Choice] {
+        all.filter { c in c.cli.isEmpty || Engine.searchPath.contains { FileManager.default.isExecutableFile(atPath: ("\($0)/\(c.cli)" as NSString).expandingTildeInPath) } }
+    }
+    static var current: Choice {
+        get { all.first { $0.id == (UserDefaults.standard.string(forKey: "chatModel") ?? "") } ?? all[0] }
+        set { UserDefaults.standard.set(newValue.id, forKey: "chatModel") }
+    }
+    /// Added to every `chat` call.
+    static var args: [String] {
+        let c = current
+        return (c.cli.isEmpty ? [] : ["--cli", c.cli]) + (c.model.isEmpty ? [] : ["--model", c.model])
+    }
 }

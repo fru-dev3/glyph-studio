@@ -9,6 +9,16 @@ struct StudioApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel.shared
 
+    init() {
+        // GlyphCore's shared controls (the foot's gear, the coffee) report their frames here, so a test's
+        // `press` can click them like Bot's own. Set before the first frame, or the foot's report is missed.
+        if TestDriver.active {
+            GlyphTestFrames.record = { id, f in
+                if let f { Probe.frames[id] = f; if Probe.counts[id, default: 0] == 0 { Probe.appear(id) } } else { Probe.disappear(id) }
+            }
+        }
+    }
+
     var body: some Scene {
         Window("Glyph Bot", id: "main") {
             RootView()

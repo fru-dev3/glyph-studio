@@ -11,8 +11,8 @@ settings:
   base:
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "1.4.7"
+    CURRENT_PROJECT_VERSION: "18"
 targets:
   Studio: # Glyph Bot on the Mac: the agentic harness over the vault and the Glyph apps
     type: application
@@ -29,6 +29,8 @@ targets:
         product: GlyphVault
       - package: GlyphCore
         product: GlyphCapture
+      - package: GlyphCore
+        product: GlyphAI # JSONValue, for a reply's A2UI screen (Shared/ReplyScreen.swift)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.fru.studio
@@ -42,11 +44,14 @@ targets:
       path: Mac/Studio.entitlements
       properties:
         com.apple.security.device.audio-input: true
+        com.apple.security.personal-information.location: true # where a save was said (hardened runtime)
     info:
       path: Mac/Info.plist
       properties:
         CFBundleDisplayName: Glyph Bot
+        PostHogKey: ${POSTHOG_KEY} # how much it is used, from ~/.ai/env/posthog.env at build time; empty when there is none
         NSMicrophoneUsageDescription: Talk to your agents instead of typing. Glyph Bot turns your words into text on this Mac.
+        NSLocationUsageDescription: Glyph Bot notes where each thing you save was said, so it can show it. It stays in your vault.
         NSSpeechRecognitionUsageDescription: Your words become text on this Mac, never sent anywhere to be transcribed.
         CFBundleName: Glyph Bot
         CFBundleShortVersionString: $(MARKETING_VERSION)

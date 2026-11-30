@@ -89,6 +89,7 @@ rm -rf dist && mkdir -p dist/stage
 cp -R "$app" dist/stage/ && ln -s /Applications dist/stage/Applications
 dmg=dist/Glyph-Bot-$version.dmg
 hdiutil create -volname "Glyph Bot $version" -srcfolder dist/stage -fs HFS+ -format UDZO -ov "$dmg" -quiet
+unlink dist/stage/Applications   # a link left in the package folder makes the next swift build crawl Xcode.app and hang
 codesign --sign "$identity" --timestamp "$dmg"
 
 echo "notarizing (a few minutes)"

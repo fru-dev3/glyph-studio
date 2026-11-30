@@ -28,6 +28,9 @@ struct TagsScreen: View {
             ScrollView {
                 GlyphTagsScreen(app: "bot", tint: Ink.green,
                                 empty: "They arrive with your vault. A tag belongs here when its page names this app, and it means the same thing in Glyph CRM and in every other app.")
+                    // The list is 760 at most; in the middle of the pane, not against its left edge
+                    // with the right half of a wide window empty (found 2026-11-20).
+                    .frame(maxWidth: .infinity)
                     .padding(.top, 18).padding(.bottom, 30)
             }
         }

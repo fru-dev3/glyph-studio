@@ -42,7 +42,11 @@ extension Teammate {
         if slug == AppModel.chiefID { return AppModel.shared.chiefName }
         return AppModel.shared.teammate(slug)?.name ?? slug.capitalized
     }
-    static func color(_ slug: String) -> Color { Color(hex: look(for: slug).color) }
+    /// The agent's hue as words: its deepest stop on white (about 7:1), its lightest on near-black (4.5:1 and up).
+    static func color(_ slug: String) -> Color {
+        let h = FacePalette.hue(base: look(for: slug).color)
+        return Color(hex: h.deep, dark: h.top)
+    }
 }
 
 // MARK: chat parts (09)
@@ -87,11 +91,13 @@ struct MoreBubble<Extra: View>: View {
                 .padding(.top, 2).padding(.bottom, 1) // CSS line-height 1.5 leaves half a line's leading below the text
             extra
         }
-        .columnMax(0.75, alignment: .leading)
+        // The whole column, as the thread's bubbles and cards have been since 2026-11-07 ("one
+        // measure"). This screen was left on the older 0.80 of it, and a card that hugged its
+        // own rows was narrower again, so three widths stacked above a composer wider than all
+        // of them (pictured 2026-11-20).
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.vertical, 13)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Ink.bubble))
-        .columnMax(0.80, alignment: .leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -142,7 +148,7 @@ struct MoreComposer: View {
 enum MoreChat {
     static func send(_ message: String, to domain: String, onText: @MainActor @escaping (String) -> Void) async throws {
         var reply = ""
-        for try await line in Engine.lines(["chat", "--domain", domain, "--json"], stdin: Data(message.utf8)) {
+        for try await line in Engine.lines(["chat", "--domain", domain, "--json"] + ChatModel.args, stdin: Data(message.utf8)) {
             guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
             switch obj["type"] as? String {
             case "delta": reply += obj["text"] as? String ?? ""; await onText(reply)
@@ -160,22 +166,18 @@ enum MoreChat {
 /// A white sheet floating over the screen (settings, a person, an event), on a quiet ground.
 struct MorePanel<Content: View>: View {
     var width: CGFloat = 640
-    var dim = true
     @ViewBuilder var content: Content
+    /// A page in the content pane, as every Glyph Mac app shows its settings (2026-11-27): it was a
+    /// floating card with a shadow over a grey wash, which read as a sheet over the app.
     var body: some View {
-        ZStack(alignment: .top) {
-            (dim ? Color.black.opacity(0.12) : Color(hex: 0xEEF0ED)).ignoresSafeArea()
-            ScrollView {
-                content
-                    .padding(.horizontal, 30).padding(.vertical, 24)
-                    .frame(width: width, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Ink.surface)
-                        .shadow(color: .black.opacity(0.22), radius: 30, y: 18))
-                    .padding(.top, 22).padding(.bottom, 30)
-                    .frame(maxWidth: .infinity)
-            }
-            .scrollIndicators(.never)
+        ScrollView {
+            content
+                .padding(.horizontal, 30).padding(.vertical, 24)
+                .frame(maxWidth: width, alignment: .leading)
+                .frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.never)
+        .background(Ink.surface)
     }
 }
 

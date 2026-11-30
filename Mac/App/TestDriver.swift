@@ -259,13 +259,29 @@ enum TestDriver {
         return true
     }
 
+    /// The window as the window server draws it, the way Glyph Connect's and Glyph Life's checks
+    /// take their pictures (2026-11-20). `windowImage` draws the content view into a bitmap and
+    /// then paints the window buttons on by hand, so a picture could only ever show them where
+    /// this file believed they were; the review needed the window as it really is, and it showed
+    /// the buttons sitting on the app's mark and name. Nil when the server has no picture to give
+    /// (no display, a locked screen), and then the self-drawn one stands in.
+    static func serverImage() -> NSBitmapImageRep? {
+        guard let window = NSApp.windows.first(where: { $0.isVisible }) else { return nil }
+        typealias Grab = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
+              let image = unsafeBitCast(sym, to: Grab.self)(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0 | 1 << 3)?.takeRetainedValue(),
+              image.width > 100 else { return nil }
+        let rep = NSBitmapImageRep(cgImage: image)
+        return rep.converting(to: .sRGB, renderingIntent: .default) ?? rep
+    }
+
     static func visibleWindowButtons(_ w: NSWindow) -> [NSButton] {
         [.closeButton, .miniaturizeButton, .zoomButton].compactMap { w.standardWindowButton($0) }.filter { !$0.isHidden && $0.window != nil }
     }
 
     static func snap(_ name: String) -> (Bool, String) {
         guard let dir = Engine.env["STUDIO_SHOTS"] else { return (false, "no STUDIO_SHOTS") }
-        guard let rep = windowImage(), let png = rep.representation(using: .png, properties: [:]) else { return (false, "could not draw the window") }
+        guard let rep = serverImage() ?? windowImage(), let png = rep.representation(using: .png, properties: [:]) else { return (false, "could not draw the window") }
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         do { try png.write(to: URL(filePath: dir).appending(path: "\(name).png")) } catch { return (false, error.localizedDescription) }
         let buttons = NSApp.windows.first(where: { $0.isVisible }).map { visibleWindowButtons($0).count } ?? 0

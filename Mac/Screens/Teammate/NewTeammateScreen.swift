@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// A new teammate: a sheet over the canvas. Name it, pick its shape and colour (the big avatar
-/// follows), write its role as your intent for that part of life, and Create makes the domain in
+/// A new teammate: a sheet over the canvas. Name it, pick its shape and, if you like, its colour from
+/// the faces' palette (the big avatar follows; left alone the colour follows the name, as every agent's
+/// does), write its role as your intent for that part of life, and Create makes the domain in
 /// the vault and opens its chat. Or let Ben interview you to write it.
 struct NewTeammateScreen: View {
     @Environment(AppModel.self) private var model
@@ -26,7 +27,7 @@ struct NewTeammateScreen: View {
                     .keyboardShortcut(.cancelAction).probe("Cancel", action: cancel)
             }
             HStack(alignment: .center, spacing: 22) {
-                Self.swatch(draft.shape, size: 84).fill(Color(fixed: draft.color)).frame(width: 84, height: 84)
+                FaceTileBackground(shape: Self.swatch(draft.shape, size: 84), hue: FacePalette.hue(base: draft.look.color), size: 84)
                     .overlay {
                         if TeamGlyph.drawn.contains(draft.glyph) {
                             TeamGlyph(name: draft.glyph).stroke(.white, style: StrokeStyle(lineWidth: 3.4 * 43 / 40, lineCap: .round, lineJoin: .round)).frame(width: 43, height: 43)
@@ -45,7 +46,7 @@ struct NewTeammateScreen: View {
                         .onSubmit(create)
                         .probeField("name", text: $draft.name, submit: create)
                     HStack(spacing: 10) { ForEach(Look.Shape.allCases, id: \.self, content: shapeButton) }.padding(.top, 12)
-                    HStack(spacing: 8) { ForEach(Look.palette, id: \.self, content: colorButton) }.padding(.top, 10)
+                    HStack(spacing: 8) { ForEach(FacePalette.hues, id: \.self, content: colorButton) }.padding(.top, 10)
                 }
             }
             .padding(.top, 18)
@@ -91,19 +92,26 @@ struct NewTeammateScreen: View {
     private func shapeButton(_ s: Look.Shape) -> some View {
         let on = draft.shape == s
         return Button { draft.shape = s } label: {
-            Self.swatch(s).fill(on ? Color(fixed: draft.color) : Color(hex: 0xE9EBE8)).frame(width: 34, height: 34)
-                .overlay { if on { Self.swatch(s).stroke(Color(fixed: draft.color), lineWidth: 2).frame(width: 42, height: 42) } }
+            Self.swatch(s).fill(on ? AnyShapeStyle(FacePalette.gradient(hue)) : AnyShapeStyle(Color(hex: 0xE9EBE8))).frame(width: 34, height: 34)
+                .overlay { if on { Self.swatch(s).stroke(FacePalette.color(hue.base), lineWidth: 2).frame(width: 42, height: 42) } }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(s.rawValue) shape").accessibilityAddTraits(on ? .isSelected : [])
         .probe("shape:\(s.rawValue)") { draft.shape = s }
     }
 
-    private func colorButton(_ c: UInt32) -> some View {
-        Button { draft.color = c } label: { Circle().fill(Color(hex: c)).frame(width: 22, height: 22) }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(format: "colour #%06X", c)).accessibilityAddTraits(draft.color == c ? .isSelected : [])
-            .probe(String(format: "color:%06x", c)) { draft.color = c }
+    private var hue: FacePalette.Hue { FacePalette.hue(base: draft.look.color) }
+
+    private func colorButton(_ h: FacePalette.Hue) -> some View {
+        let on = hue == h
+        return Button { draft.color = h.base } label: {
+            Circle().fill(FacePalette.gradient(h)).frame(width: 22, height: 22)
+                .overlay { if on { Circle().stroke(FacePalette.color(h.base), lineWidth: 2).frame(width: 28, height: 28) } }
+                .frame(width: 28, height: 28)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(h.name) colour").accessibilityAddTraits(on ? .isSelected : [])
+        .probe("color:\(h.name)") { draft.color = h.base }
     }
 
     /// The shapes at the renders' radii (points, not a share of the size; at most half of it).

@@ -15,6 +15,9 @@ final class AppModel {
         case weekly                     // the chief of staff's weekly note
         case sources(String?)           // the vault and the Glyph apps agents read (one open, or all)
         case newTeammate
+        case newTeam                    // pick agents into a team, with a mission or without
+        case teams                      // every team, to open, edit or start one
+        case editTeam(String)           // one team's crew, personality, tools and access (its slug)
         case role(String)               // a teammate's routines and tools
         case watch(String)              // watch a teammate work
         case decisions
@@ -26,8 +29,37 @@ final class AppModel {
     var route: Route = .chat(AppModel.chiefID)
     var tab: RailTab = .all
     var searching = false
+    /// The sidebar, open or folded to a strip of faces (the owner, 2026-11-26: "always be able to collapse").
+    var railOpen = true
+    /// The second column, a chat's list of chats, open or folded to a strip (the owner, 2026-11-29:
+    /// "every 2nd pane needs to be collapsible"). Remembered on this Mac.
+    var chatsOpen: Bool = AppModel.freshPrefs ? true : UserDefaults.standard.object(forKey: "chatsOpen") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(chatsOpen, forKey: "chatsOpen") }
+    }
+    /// Agents and teams pinned to the top of the sidebar, in the order pinned (this Mac's choice).
+    var pinned: [String] = AppModel.freshPrefs ? [] : UserDefaults.standard.stringArray(forKey: "pinned") ?? [] {
+        didSet { UserDefaults.standard.set(pinned, forKey: "pinned") }
+    }
+    /// Gives an agent the shape you clicked, here and everywhere its face is drawn.
+    func setShape(_ s: Look.Shape, for id: String) {
+        var all = (UserDefaults.standard.dictionary(forKey: "shapes") as? [String: String]) ?? [:]
+        all[id] = s.rawValue
+        UserDefaults.standard.set(all, forKey: "shapes")
+        if let i = team.firstIndex(where: { $0.id == id }) { team[i].look.shape = s }
+    }
+    /// A UI test run starts with no pins, shapes, model choice or hidden coffee bar left over from the last one.
+    static let freshPrefs: Bool = {
+        guard ProcessInfo.processInfo.environment["STUDIO_SCRIPT"] != nil else { return false }
+        ["pinned", "shapes", "chatModel", "glyph.showSupport"].forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        return true
+    }()
+    func togglePin(_ id: String) { if let i = pinned.firstIndex(of: id) { pinned.remove(at: i) } else { pinned.append(id) } }
     /// A message waiting to be sent when a teammate's chat opens (the interview hand-off, "Ask about this").
     var outbox: [String: String] = [:]
+    /// A thread to open when a chat opens (a search hit), by agent; else the newest.
+    var openThread: [String: String] = [:]
+    /// The teams (the engine's missions still at work), each a chat of its own.
+    var teams: [Team] = []
 
     nonisolated static let defaultChiefName = "Ben"
     var chiefName = defaultChiefName
@@ -40,7 +72,20 @@ final class AppModel {
 
     var needsYouCount: Int { waiting.count }
     var chief: Teammate? { team.first { $0.id == Self.chiefID } }
-    func teammate(_ id: String) -> Teammate? { team.first { $0.id == id } }
+    func teammate(_ id: String) -> Teammate? {
+        if let t = team.first(where: { $0.id == id }) { return t }
+        guard let t = teams.first(where: { $0.id == id }) else { return nil }
+        let (last, time) = TeamActivity.latest(for: id)
+        return Teammate(id: id, name: t.name, look: Teammate.teamLook(t), last: last, time: time, needsYou: false)
+    }
+    func team(_ id: String) -> Team? { teams.first { $0.id == id } }
+    func name(_ id: String) -> String { teammate(id)?.name ?? (id == Self.chiefID ? chiefName : id.capitalized) }
+
+    /// Who `@` can name: every agent, then every team.
+    var mentionable: [Mentions.Candidate] {
+        team.map { Mentions.Candidate(handle: Mentions.handle(name: $0.name, id: $0.id), name: $0.name, ids: [$0.id]) }
+            + teams.map { Mentions.Candidate(handle: Mentions.handle(name: $0.name, id: $0.id), name: $0.name, ids: $0.members) }
+    }
 
     init() {
         if let r = Engine.env["STUDIO_ROUTE"] { route = Self.parse(r); tab = Self.tab(for: route, current: tab) }
@@ -53,13 +98,16 @@ final class AppModel {
         switch r {
         case .sources, .decisions: return .sources
         case .needsYou: return .needsYou
-        case .settings, .newTeammate: return current
+        case .settings, .newTeammate, .newTeam: return current
         default: return current == .sources ? .all : current
         }
     }
 
     /// Where you were before the current place (Settings' Done goes back there).
     var previous: Route?
+    /// Back to wherever Settings was opened from.
+    func leaveSettings() { go(previous ?? .chat(AppModel.chiefID)) }
+
     func go(_ r: Route) {
         if r != route { previous = route }
         route = r
@@ -78,6 +126,7 @@ final class AppModel {
             chiefName = c.name?.nonEmpty ?? "Ben"
             waiting = w.items
             team = Teammate.build(domains: d, chiefName: chiefName, waiting: w.items)
+            teams = await Teams.load()
             problem = nil
             print("team loaded \(team.count)"); fflush(stdout)
         } catch {
@@ -87,6 +136,7 @@ final class AppModel {
             // this, because what it holds it also hands to agents as context.
             problem = error.localizedDescription
             team = []
+            teams = []
             waiting = []
             chiefName = Self.defaultChiefName
         }
@@ -103,6 +153,9 @@ final class AppModel {
         case "weekly": return .weekly
         case "sources": return .sources(p.count > 1 ? p[1] : nil)
         case "new-teammate": return .newTeammate
+        case "new-team": return .newTeam
+        case "teams": return .teams
+        case "edit-team": return p.count > 1 ? .editTeam(p[1]) : .teams
         case "role": return .role(p.count > 1 ? p[1] : "wealth")
         case "watch": return .watch(p.count > 1 ? p[1] : "wealth")
         case "decisions": return .decisions
@@ -134,39 +187,46 @@ struct Teammate: Identifiable, Hashable {
     var needsYou: Bool
 
     /// Default looks per domain; a domain's agent.md frontmatter may set its own (color, shape, icon).
-    /// Green and grey (the owner, 2026-11-07): the accent belongs to the one who runs the team, so no
-    /// domain agent may hold it. These were eight saturated hues, and `wealth` was office green
-    /// itself, which put a second tile in the rail wearing the lead's mark. Shape and glyph are what
-    /// tell the agents apart.
+    /// The colour is the area's own hue from `FacePalette` (the owner, 2026-11-21 evening; it was all green
+    /// that morning and green and grey from 2026-11-07); the chief of staff alone is office green.
     static let defaults: [String: Look] = [
-        "general": Look(shape: .squircle, color: 0x008000, glyph: "figure"),
-        "estate": Look(shape: .leaf, color: 0x2C2C2E, glyph: "house"),
-        "tax": Look(shape: .squircle, color: 0x3A3A3C, glyph: "doc.text"),
-        "wealth": Look(shape: .circle, color: 0x48484C, glyph: "chart.bar"),
-        "career": Look(shape: .circle, color: 0x56565B, glyph: "chart.line.uptrend.xyaxis"),
-        "health": Look(shape: .leaf, color: 0x6E6E73, glyph: "heart"),
-        "business": Look(shape: .squircle, color: 0x2C2C2E, glyph: "briefcase"),
-        "family": Look(shape: .drop, color: 0x3A3A3C, glyph: "person.2"),
-        "inbox": Look(shape: .squircle, color: 0x48484C, glyph: "line.3.horizontal"),
+        "general": Look(shape: .squircle, color: FacePalette.hue(for: "general").base, glyph: "figure"),
+        "estate": Look(shape: .leaf, color: FacePalette.hue(for: "estate").base, glyph: "house"),
+        "tax": Look(shape: .squircle, color: FacePalette.hue(for: "tax").base, glyph: "doc.text"),
+        "wealth": Look(shape: .circle, color: FacePalette.hue(for: "wealth").base, glyph: "chart.bar"),
+        "career": Look(shape: .circle, color: FacePalette.hue(for: "career").base, glyph: "chart.line.uptrend.xyaxis"),
+        "health": Look(shape: .leaf, color: FacePalette.hue(for: "health").base, glyph: "heart"),
+        "business": Look(shape: .squircle, color: FacePalette.hue(for: "business").base, glyph: "briefcase"),
+        "family": Look(shape: .drop, color: FacePalette.hue(for: "family").base, glyph: "person.2"),
+        "inbox": Look(shape: .squircle, color: FacePalette.hue(for: "inbox").base, glyph: "line.3.horizontal"),
     ]
     /// agent.md `icon:` keys to SF Symbols.
     static let icons: [String: String] = Dictionary(uniqueKeysWithValues: defaults.map { ($0.key, $0.value.glyph) })
         .merging(["ben": "figure", "chief": "figure", "research": "magnifyingglass"]) { a, _ in a }
 
     static func look(for slug: String) -> Look {
-        // A domain with no default of its own takes a grey, never the accent: `Look.palette` leads
-        // with office green and that one is the lead's alone.
-        let greys = Array(Look.palette.dropFirst())
-        let pick = greys[abs(slug.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }) % greys.count]
-        var look = defaults[slug] ?? Look(shape: .squircle, color: pick, glyph: "circle.grid.2x2")
+        // A domain with no default of its own gets a hue and a shape from its name, the same every
+        // launch, so the rail does not reshuffle.
+        let shapes = Look.Shape.allCases
+        let pick = shapes[abs(slug.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }) % shapes.count]
+        var look = defaults[slug] ?? Look(shape: pick, color: Look.settled(nil, slug: slug), glyph: "circle.grid.2x2")
         let fm = Frontmatter.read(Vault.domain(slug).appending(path: "agent.md"))
-        if let c = fm["color"], let v = UInt32(c.trimmingCharacters(in: CharacterSet(charactersIn: "#\" ")), radix: 16) { look.color = Look.settled(v) }
+        if let c = fm["color"], let v = UInt32(c.trimmingCharacters(in: CharacterSet(charactersIn: "#\" ")), radix: 16) { look.color = Look.settled(v, slug: slug) }
         if let sh = fm["shape"] { look.shape = Look.Shape(css: sh) ?? look.shape }
+        // The shape picked by clicking the face, on this Mac (the vault's agent.md is the engine's).
+        if let mine = (UserDefaults.standard.dictionary(forKey: "shapes") as? [String: String])?[slug], let s = Look.Shape(rawValue: mine) { look.shape = s }
         if let i = fm["icon"] { look.glyph = icons[i] ?? (i.contains(".") ? i : look.glyph) }
         return look
     }
 
     /// The chief of staff first, then teammates with something waiting, then the rest by name.
+    /// A team's face: its lead's colour, with the people mark.
+    static func teamLook(_ t: Team) -> Look {
+        var l = look(for: t.lead ?? AppModel.chiefID)
+        l.glyph = "person.3.fill"
+        return l
+    }
+
     static func build(domains: [EngineDomain], chiefName: String, waiting: [WaitingItem]) -> [Teammate] {
         let waitingBy = Dictionary(grouping: waiting, by: { $0.domain ?? AppModel.chiefID })
         var team: [Teammate] = domains.map { d in

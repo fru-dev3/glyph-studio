@@ -1,4 +1,6 @@
 import Foundation
+import GlyphVault
+import GlyphCapture
 
 /// One chat turn's plumbing, shared by the Mac chat and the iPhone link: what the agent was given to
 /// read (numbered, so the reply can cite it), what the reply asks to save, and the save itself.
@@ -6,7 +8,7 @@ import Foundation
 /// The excerpts ride in the message after a marker, so the thread the engine keeps in the vault
 /// records exactly what the agent saw; the chat hides that part and shows it as "Read" instead.
 /// A reply asks to save with lines `SAVE: <plain words>`; nothing is saved until you say Save, and
-/// then only through `prevail tell` (filed by the engine, a receipt in its ledger, Undo-able).
+/// then only through `glyph-bot tell` (filed by the engine, a receipt in its ledger, Undo-able).
 enum Turn {
     static let marker = "\n\n---\nGlyph Bot gave you these to read"
 
@@ -16,7 +18,7 @@ enum Turn {
             "Still working on your Mac. If macOS is asking Glyph Bot for access (Documents, files), choose Allow there."
     }
 
-    static func message(_ text: String, excerpts: [SourceExcerpt], attachments: [String] = [], root: URL = Vault.root) -> String {
+    static func message(_ text: String, excerpts: [SourceExcerpt], attachments: [String] = [], guide: String? = nil, root: URL = Vault.root) -> String {
         var s = text + marker
         if excerpts.isEmpty {
             s += " (none matched this question)."
@@ -25,6 +27,8 @@ enum Turn {
             for e in excerpts { s += "\n[\(e.n)] \(e.title) · \(e.path)\n\(e.text)\n" }
         }
         s += "\nTo save something to the vault (a task, a fact, a note), end your reply with one line per item: SAVE: <it, in plain words>. Glyph Bot asks before saving anything."
+        s += "\n" + ReplyScreen.prompt
+        if let guide { s += "\n\n" + guide }
         if !attachments.isEmpty {
             s += "\n\nThe person attached these files; open and read them (images too) before you answer:"
             for a in attachments { s += "\n\(attachedPrefix)\(a) (full path: \(root.appending(path: a).path))" }
@@ -124,10 +128,28 @@ enum Turn {
     }
     struct TellReply: Decodable { var ok: Bool?; var told: Told?; var reply: String? }
 
+    /// Where and on what it was said, as `tell` flags (the owner, 2026-11-23: "Location and device is for all
+    /// apps and desktop"): the device always, the place and coordinates only when there is a fix.
+    static func saidAt(device: String, at: Where?) -> [String] {
+        var a = ["--device", device]
+        if let at {
+            if let p = at.place { a += ["--place", p] }
+            a += ["--lat", String(format: "%.6f", at.lat), "--lon", String(format: "%.6f", at.lon)]
+        }
+        return a
+    }
+
+    /// This Mac, as every Glyph app stamps it: its name, and where it is when location is allowed.
+    @MainActor static func thisMac() async -> [String] {
+        saidAt(device: ThisDevice.name, at: await GlyphPlace.here(within: .seconds(5)))
+    }
+
     /// Saves one item through the engine. The chief of staff (General) lets the engine find the owner.
-    static func save(_ item: String, agent: String) async throws -> Told {
-        var args = ["tell", item, "--surface", "desktop"]
+    /// `said` is where and on what (`saidAt`); nil means this Mac. The phone passes its own.
+    static func save(_ item: String, agent: String, said: [String]? = nil, surface: String = "desktop") async throws -> Told {
+        var args = ["tell", item, "--surface", surface]
         if agent != AppModel.chiefID { args += ["--domain", agent] }
+        if let said { args += said } else { args += await thisMac() }
         let r = try await Engine.json(args, as: TellReply.self)
         guard let t = r.told else { throw EngineError(message: "Glyph Engine didn't say where it filed that.") }
         return t

@@ -9,7 +9,8 @@ import Foundation
 struct TeammateDraft: Equatable {
     var name = ""
     var shape: Look.Shape = .squircle
-    var color: UInt32 = Look.palette[0]
+    /// A palette colour picked on the sheet; nil follows the name (its area's hue, as `Teammate.look`).
+    var color: UInt32?
     var purpose = ""
     var tradeOffs = ""
     var mayAlone = ""
@@ -25,7 +26,7 @@ struct TeammateDraft: Equatable {
 
     /// The glyph: a known teammate's when the name is one (Estate gets the house), else a plain one.
     var glyph: String { Teammate.icons[slug] ?? "circle.grid.2x2" }
-    var look: Look { Look(shape: shape, color: color, glyph: glyph) }
+    var look: Look { Look(shape: shape, color: Look.settled(color, slug: slug), glyph: glyph) }
 
     /// Why Create can't go ahead, in a sentence; nil when it can.
     func problem(existing: [String], names: [String], chiefName: String) -> String? {
@@ -86,7 +87,7 @@ struct TeammateDraft: Equatable {
         asks: \(Self.yamlList(ask))
         hands_off_to: [general]
         tier: \(tier)
-        color: "#\(String(format: "%06x", color))"
+        color: "#\(String(format: "%06x", look.color))"
         shape: "\(Self.cssShape[shape] ?? "14px")"
         icon: \(icon)
         ---

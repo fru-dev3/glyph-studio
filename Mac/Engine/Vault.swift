@@ -59,7 +59,15 @@ enum Vault {
     static var encrypted: Bool { FileManager.default.fileExists(atPath: root.appending(path: ".prevail-encrypted").path) }
 
     static var build: URL { root.appending(path: "build") }
-    static func domain(_ slug: String) -> URL { root.appending(path: "data/domains/\(slug)") }
+    static func domain(_ slug: String) -> URL { agentDir(slug) }
+
+    /// An agent's folder: a domain's, or a team's. A team is one of the engine's missions (it calls
+    /// them projects), addressed as `mission/<slug>` and kept in `data/missions/<slug>/` with its own
+    /// threads (the owner, 2026-11-26: "a collection of bots to work on a particular mission").
+    static func agentDir(_ slug: String, root: URL = Vault.root) -> URL {
+        if let team = Teams.slug(slug) { return root.appending(path: "data/missions/\(team)") }
+        return root.appending(path: "data/domains/\(slug)")
+    }
 
     /// A domain's task board: `memory/tasks.md` on a v4 domain, else `_tasks.md` (VAULT.md).
     static func tasksFile(_ slug: String) -> URL {

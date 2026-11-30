@@ -9,6 +9,18 @@ import SwiftUI
 ///     TalkButton { words in log(words) }                  // the button alone, to place yourself
 ///
 /// Tests inject the words with `GLYPH_DICTATION_TEXT`. Accessibility identifier: `glyph.talk`.
+/// Whether this platform draws the family's mics. Not on the Mac (Fru, 2026-11-26: "Desktop doesn't
+/// make any sense because I already have Jot, I can text or type into any field easily"): Glyph Jot
+/// dictates into any field there, so a mic in an app is clutter. DictateButton, TalkButton,
+/// `.dictatable` and the composer's mic all ask this; an app never draws its own mic on the Mac.
+public enum GlyphMics {
+    #if os(macOS)
+    public static let shown = false
+    #else
+    public static let shown = true
+    #endif
+}
+
 public struct TalkButton: View {
     @State private var dictation = LiveDictation()
     @State private var levels: [Double] = Array(repeating: 0.04, count: 36)
@@ -24,6 +36,10 @@ public struct TalkButton: View {
     }
 
     public var body: some View {
+        if GlyphMics.shown { talk }
+    }
+
+    private var talk: some View {
         VStack(spacing: 10) {
             if let p = dictation.problem {
                 Text(p).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).padding(.horizontal)
@@ -142,8 +158,13 @@ public extension View {
     /// NavigationStack) get a bottom margin so their last rows scroll clear of it, and it rides up
     /// with the keyboard, because it is now the thing the keyboard is for. `page` is the colour the
     /// row's ground uses: a grouped or tinted page passes its own, or a lighter band shows behind it.
+    /// The placeholder is "Say what happened", not "Say or type what happened": the field is 180
+    /// points wide on a 402-point phone (measured off the accessibility tree, not guessed), and the
+    /// longer line runs past it and is cut. The field already shows a keyboard when tapped and a
+    /// mic beside it, so the words "or type" were teaching what the two controls say themselves
+    /// (Fru, 2026-11-18, of the family's phone screens).
     func talkButton(tint: Color = Color(red: 0, green: 128 / 255, blue: 0),
-                    placeholder: String = "Say or type what happened",
+                    placeholder: String = "Say what happened",
                     page: Color = .talkPage,
                     attach: (() -> Void)? = nil,
                     onFinal: @escaping @MainActor (String) async -> Void) -> some View {

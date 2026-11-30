@@ -100,7 +100,6 @@ struct WeeklyNoteScreen: View {
             MoreBubble(from: model.chiefName, text: open.isEmpty ? "The trade-offs I suggested for \(domain):" : text) {
                 VStack(spacing: 8) { ForEach(ps) { row($0) } }.padding(.top, 10)
             }
-            .fixedSize(horizontal: true, vertical: false)
         }
     }
 

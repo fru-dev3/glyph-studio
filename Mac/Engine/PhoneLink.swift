@@ -1,4 +1,6 @@
 import Foundation
+import GlyphCapture
+import GlyphVault
 import Network
 
 /// The iPhone's way in: Glyph Bot on the iPhone chats through this Mac over Tailscale, and only
@@ -8,10 +10,13 @@ import Network
 /// on in Settings, unless a test sets STUDIO_PHONE_PORT.
 ///
 ///   GET  /health                       {ok, vault, name}
-///   GET  /agents                       [{id, name, last, time, needsYou, color, symbol}]
-///   GET  /thread?agent=<id>            [{role, text, reads, saves, kind}]   the newest thread, last 40 turns
-///   POST /chat   {agent, text, sources?}  NDJSON: reads, step*, delta*, done {text, saves, kind, thread} | error
-///   POST /save   {agent, text}         the engine's receipt {id, kind, text, domain, where, file}
+///   GET  /agents                       [{id, name, last, time, needsYou, color, symbol, shape, members, pinned}]
+///   POST /pin    {id}                  {pinned}   one pin list, the Mac's
+///   POST /rename {agent, thread, title} {ok}     names a chat (the engine's thread-title)
+///   GET  /thread?agent=<id>[&id=<t>]   [{role, text, reads, saves, kind}]   that thread (else the newest), last 40 turns
+///   GET  /threads?agent=<id>           [{id, at, title}]                    every thread, newest first
+///   POST /chat   {agent, text, thread?: "new" | id, sources?}  NDJSON: reads, step*, delta*, done {text, saves, kind, thread} | error
+///   POST /save   {agent, text, device?, place?, lat?, lon?}  the engine's receipt {id, kind, text, domain, where, file}
 ///   POST /undo   {id}                  {ok}
 ///   GET  /profile?agent=<id>           {soul: {excerpt, text}, memory: {excerpt, text}}  the agent's ideal state and memory, readable
 @MainActor
@@ -114,19 +119,38 @@ final class PhoneLink {
         case ("GET", "/agents"):
             if model.team.isEmpty { await model.refresh() }
             let asks = TeamState.shared.asks
-            let rows: [[String: Any]] = model.team.map { t in
+            // Agents, then teams (as the Mac's rail has them): before this the phone's Teams section only
+            // ever filled from its test stub, since the list carried no team at all (found 2026-11-27).
+            let rows: [[String: Any]] = (model.team + model.teams.compactMap { model.teammate($0.id) }).map { t in
                 ["id": t.id, "name": t.name, "last": t.last, "time": t.time,
                  "needsYou": t.id == AppModel.chiefID ? !asks.isEmpty : asks.contains { $0.domain == t.id },
-                 "color": String(format: "%06X", t.look.color), "symbol": t.look.glyph]
+                 "color": String(format: "%06X", t.look.color), "symbol": t.look.glyph,
+                 "shape": t.look.shape.rawValue, "members": model.team(t.id)?.members ?? [], "pinned": model.pinned.contains(t.id),
+                 // A team's Instructions and goal, for the phone's editor (Shared/Instructions.swift).
+                 "notes": model.team(t.id)?.notes ?? "", "outcome": model.team(t.id)?.outcome ?? "", "target": model.team(t.id)?.target ?? ""]
             }
             send(c, json: rows)
         case ("GET", "/thread"):
             let agent = r.query["agent"] ?? AppModel.chiefID
-            send(c, json: thread(agent))
+            send(c, json: thread(agent, id: r.query["id"]))
+        case ("GET", "/threads"):
+            // Every conversation with this agent, newest first, to reopen one or start another.
+            let agent = r.query["agent"] ?? AppModel.chiefID
+            let iso = ISO8601DateFormatter()
+            send(c, json: Threads.all(agent).map { ["id": $0.id, "at": iso.string(from: $0.at), "title": $0.title] })
         case ("POST", "/chat"):
             await chat(r, c)
         case ("GET", "/profile"):
             send(c, json: profile(r.query["agent"] ?? AppModel.chiefID))
+        case ("GET", "/crm/names"):
+            // The register's tags, in the shape the hub answers this path with, so the phone's
+            // GlyphTags reads either. Tags only: people and places are Glyph CRM's to serve.
+            // A register that cannot be read answers with none, never with the last one read.
+            let rows: [[String: Any]] = !GlyphTags.shared.readVault(Vault.root) ? [] : GlyphTags.all.map { t in
+                ["name": t.name, "kind": "tag", "aliases": t.aliases, "apps": t.apps,
+                 "covers": t.covers ?? NSNull(), "color": t.hex ?? NSNull()]
+            }
+            send(c, json: rows)
         case ("GET", "/file"):
             // Only files attached through Studio, for the phone's thumbnails.
             guard let rel = r.query["path"], Attachments.isAttachment(rel),
@@ -136,9 +160,36 @@ final class PhoneLink {
         case ("POST", "/save"):
             guard let agent = r.body["agent"] as? String, let text = (r.body["text"] as? String)?.nonEmpty else { return send(c, status: 400, json: ["error": "agent and text"]) }
             do {
-                let t = try await Turn.save(text, agent: agent)
+                // Where and on what the phone said it: its own device and place, never this Mac's.
+                let device = (r.body["device"] as? String)?.nonEmpty ?? "iPhone"
+                let at = Where(r.body)
+                let t = try await Turn.save(text, agent: agent, said: Turn.saidAt(device: device, at: at), surface: "phone")
                 send(c, json: ["id": t.id, "kind": t.kind, "text": t.text, "domain": t.domain, "where": t.where, "file": t.file ?? ""])
             } catch { send(c, status: 500, json: ["error": error.localizedDescription]) }
+        case ("POST", "/pin"):
+            // Pins are one list, the Mac's: pinning on the phone pins on the Mac too.
+            guard let id = r.body["id"] as? String else { return send(c, status: 400, json: ["error": "id"]) }
+            model.togglePin(id); send(c, json: ["pinned": model.pinned.contains(id)])
+        case ("POST", "/shape"):
+            // A face's shape, picked on the phone: the Mac's choice too, one list.
+            guard let id = r.body["id"] as? String, let shape = (r.body["shape"] as? String).flatMap(Look.Shape.init(rawValue:))
+            else { return send(c, status: 400, json: ["error": "id and shape"]) }
+            model.setShape(shape, for: id); send(c, json: ["shape": shape.rawValue])
+        case ("POST", "/instructions"):
+            // A team's Instructions, written on the phone: its notes, as the Mac's editor saves them.
+            guard let id = r.body["id"] as? String, let t = model.team(id), let notes = r.body["notes"] as? String
+            else { return send(c, status: 400, json: ["error": "a team id and notes"]) }
+            do {
+                _ = try await Engine.run(["projects", "set", t.slug, "--notes", notes, "--json"])
+                model.teams = await Teams.load()
+                send(c, json: ["notes": model.team(id)?.notes ?? ""])
+            } catch { send(c, status: 500, json: ["error": error.localizedDescription]) }
+        case ("POST", "/rename"):
+            guard let agent = r.body["agent"] as? String, let id = r.body["thread"] as? String,
+                  let title = (r.body["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty
+            else { return send(c, status: 400, json: ["error": "agent, thread, title"]) }
+            do { _ = try await Engine.run(["thread-title", agent, id, "--text", title, "--json"]); send(c, json: ["ok": true]) }
+            catch { send(c, status: 500, json: ["error": error.localizedDescription]) }
         case ("POST", "/undo"):
             guard let id = r.body["id"] as? String else { return send(c, status: 400, json: ["error": "id"]) }
             do { try await Turn.undo(Turn.Told(id: id, kind: "", text: "", domain: "", where: "")); send(c, json: ["ok": true]) }
@@ -148,8 +199,9 @@ final class PhoneLink {
         }
     }
 
-    static func thread(_ agent: String) -> [[String: Any]] {
-        guard let file = Threads.newest(agent), let text = Vault.read(file) else { return [] }
+    /// One thread: the one named by `id`, else the newest (the one the next message continues).
+    static func thread(_ agent: String, id: String? = nil) -> [[String: Any]] {
+        guard let file = id.flatMap({ Threads.file(agent, id: $0) }) ?? Threads.newest(agent), let text = Vault.read(file) else { return [] }
         var pending: [SourceExcerpt] = []
         return Threads.turns(text).suffix(40).map { t in
             if t.role == "user" {
@@ -206,8 +258,24 @@ final class PhoneLink {
         head(c, status: 200, type: "application/x-ndjson")
         if !attached.isEmpty { line(c, ["type": "attached", "paths": attached]) }
         line(c, ["type": "reads", "reads": reads.map(excerpt)])
-        var args = ["chat", "--domain", agent, "--json"]
-        if let file = Threads.newest(agent) { args += ["--session", file.deletingPathExtension().lastPathComponent] }
+        var args = ["chat", "--domain", agent, "--json"] + ChatModel.args
+        // "thread": "new" starts a conversation; an id carries on that one; nothing carries on the newest.
+        switch r.body["thread"] as? String {
+        case "new": break
+        case let id? where Threads.file(agent, id: id) != nil: args += ["--session", id]
+        default: if let file = Threads.newest(agent) { args += ["--session", file.deletingPathExtension().lastPathComponent] }
+        }
+        // A goal intake carries its guide on every turn of that chat, from the phone too.
+        let continued = args.firstIndex(of: "--session").flatMap { args.indices.contains($0 + 1) ? Threads.file(agent, id: args[$0 + 1]) : nil }
+        let opened = continued.flatMap { Vault.read($0) }.flatMap { Threads.turns($0).first { $0.role == "user" } }.map { Turn.split($0.text).text }
+        // The team's Instructions and the reply style go with every turn, as on the Mac.
+        let intakeGuide = [GoalIntake.isIntake(opened ?? text) ? GoalIntake.guide : nil, Teams.guide(AppModel.shared.team(agent)), ChatScreen.replyStyle]
+            .compactMap { $0 }.joined(separator: "\n\n")
+        // A team's members, and anyone the phone named with @, read along, as on the Mac.
+        let text0 = (r.body["text"] as? String) ?? ""
+        var with = await MainActor.run { AppModel.shared.team(agent)?.members ?? [] }
+        for id in await MainActor.run(body: { Mentions.ids(in: text0, from: AppModel.shared.mentionable) }) where !with.contains(id) { with.append(id) }
+        for d in with where d != agent { args += ["--ref-domain", d] }
         // A heartbeat while the engine is quiet, so the phone knows the Mac is on it (a turn can wait
         // minutes, e.g. on a macOS permission prompt; on 2026-10-28 one waited 37 minutes on "access
         // files in your Documents folder" and the phone gave up). The turn goes on if the phone leaves.
@@ -220,7 +288,7 @@ final class PhoneLink {
                 line(c, ["type": "working", "seconds": Int(Date.now.timeIntervalSince(started)), "hint": Turn.slowHint(Date.now.timeIntervalSince(last))])
             }
         }
-        let o = await ChatSession.consume(Engine.lines(args, stdin: Data(Turn.message(text, excerpts: reads, attachments: attached).utf8)),
+        let o = await ChatSession.consume(Engine.lines(args, stdin: Data(Turn.message(text, excerpts: reads, attachments: attached, guide: intakeGuide).utf8)),
                                           step: { s in last = .now; line(c, ["type": "step", "text": s]) },
                                           partial: { p in last = .now; line(c, ["type": "delta", "text": Turn.saves(in: p).text]) })
         beat.cancel()

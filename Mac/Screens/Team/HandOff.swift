@@ -77,9 +77,11 @@ struct HandOffCard: View {
                 Avatar(look: Teammate.look(for: card.domain), size: 32)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
+                        // Grey since every face went green (2026-11-21): green words against the green
+                        // face ran together, to the eye and to the drive check's text reading.
                         Text("To \(card.name)".uppercased()).font(.ui(11.5, .semibold)).tracking(0.6)
-                            .foregroundStyle(Ink.greenText)
-                        Text(at).font(.ui(11.5)).monospacedDigit().foregroundStyle(Ink.greenText.opacity(0.75))
+                            .foregroundStyle(Ink.secondary)
+                        Text(at).font(.ui(11.5)).monospacedDigit().foregroundStyle(Ink.tertiary)
                     }
                     Text(card.brief).font(.ui(15.5)).lineSpacing(5).foregroundStyle(Ink.text)
                         .fixedSize(horizontal: false, vertical: true)

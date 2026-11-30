@@ -77,7 +77,7 @@ public struct GlyphAgent: Sendable {
     public let tools: @Sendable (Hub, Ledger) -> [any Tool]
     public let fallback: @Sendable (Job, Hub) async -> Done
 
-    public static let all: [GlyphAgent] = [.time, .jot, .well, .crm, .omega, .connect, .wealth, .life, .travel]
+    public static let all: [GlyphAgent] = [.time, .jot, .well, .crm, .omega, .connect, .wealth, .life, .travel, .rig]
     public static func named(_ id: String) -> GlyphAgent? { all.first { $0.id == id } }
 
     /// The job in a session of its own with only this agent's tools; without the model, or when it called
@@ -108,11 +108,15 @@ public struct Hub: Sendable {
     public var vault: URL?
     /// The month files' host part when it isn't an iPhone's ("laptop-local" on a Mac).
     public var hostName: String?
+    /// Where this turn was said (`GlyphPlace.here()`), stamped on every line the tools write. Nil: no place.
+    public var place: Where?
 
     public init(base: URL?, model: String, app: String = "Glyph Native", timeQueue: URL = TimeRequest.queue) {
         self.base = base; self.model = model; self.app = app; self.timeQueue = timeQueue
     }
-    public var device: String { "\(app), \(model)" }
+    /// The device a line was saved on, as every app writes it ("iPhone 15 Pro", the Mac's name): the model
+    /// alone since 0.14.1, so an agent's line reads like the app's own. It was "<app>, <model>".
+    public var device: String { model }
     /// The month files' host part: `hostName` on a Mac, else this device's own.
     ///
     /// It used to slug `model`, which made the host depend on how each app happened to name the
@@ -131,6 +135,8 @@ public struct Hub: Sendable {
         var r = URLRequest(url: url, timeoutInterval: timeout)
         r.httpMethod = method; r.httpBody = body; r.cachePolicy = .reloadIgnoringLocalCacheData
         if body != nil { r.setValue(type, forHTTPHeaderField: "Content-Type") }
+        // A paired Mac's token rides in the address (GlyphHub.address(_:token:)); sent up front, no 401 round trip.
+        if let t = GlyphHub.token(in: base.absoluteString) { r.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
         for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
         guard let (d, resp) = try? await URLSession.shared.data(for: r), let h = resp as? HTTPURLResponse else { return nil }
         return (h.statusCode, d)

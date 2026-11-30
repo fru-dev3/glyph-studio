@@ -14,26 +14,35 @@ struct RootView: View {
             // spacer), so 329 leaves 119 for the name. At 312 that fell to 102 against a title
             // needing about 100: it still "fitted", but SwiftUI tightened the glyphs until they
             // touched, and the brand test read "Giyph Studio" off the render.
-            let rail: CGFloat = 329
+            let rail: CGFloat = model.railOpen ? 329 : 72
             let place = g.size.width - rail - 1
             HStack(spacing: 0) {
-            TeamRail()
+            Group { if model.railOpen { TeamRail() } else { FoldedRail() } }
                 .frame(width: rail)
             Rectangle().fill(Ink.line).frame(width: 1)
             ZStack {
                 Ink.surface
-                self.place.id(model.route) // a fresh screen per place, so nothing from the last one lingers
+                // With no vault the pane is empty, under the warning. The rail already emptied itself
+                // (AppModel.refresh), but the open place kept what it had drawn: the last thread's
+                // cards with their buttons, and the chief's header (pictured 2026-11-20). Settings
+                // stays, because that is where a vault is chosen.
+                if model.problem == nil || model.route == .settings {
+                    self.place.id(model.route) // a fresh screen per place, so nothing from the last one lingers
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .environment(\.column, min(820, place - 56))
             }
         }
         .background(Ink.surface)
+        // Control-Command-S folds the sidebar, as in every Mac app with one.
+        .background { Button("") { withAnimation(.easeOut(duration: 0.2)) { model.railOpen.toggle() } }.keyboardShortcut("s", modifiers: [.command, .control]).opacity(0) }
         .ignoresSafeArea()
         .foregroundStyle(Ink.text)
         .overlay(alignment: .top) {
             if let p = model.problem {
-                Text(p).font(.ui(13)).padding(10).background(Ink.warnSoft, in: Capsule()).foregroundStyle(Ink.warn).padding(.top, 12)
+                Text(p).font(.ui(13)).padding(10).background(Ink.warnSoft, in: Capsule()).foregroundStyle(Ink.warn)
+                    .padding(.top, 30) // under the pane's header: at 12 it lay across the header's second line
                     .accessibilityIdentifier("problem")
             }
         }
@@ -47,6 +56,9 @@ struct RootView: View {
         case .weekly: WeeklyNoteScreen()
         case .sources(let s): SourcesScreen(open: s)
         case .newTeammate: NewTeammateScreen()
+        case .newTeam: TeamEditor(slug: nil)
+        case .teams: TeamsScreen()
+        case .editTeam(let s): TeamEditor(slug: s)
         case .role(let d): TeammateRoleScreen(domain: d)
         case .watch(let d): WatchWorkScreen(domain: d)
         case .decisions: DecisionsScreen()

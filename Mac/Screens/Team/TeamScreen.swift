@@ -187,7 +187,9 @@ struct TeamScreen: View {
     private func doing(for t: Teammate) -> Doing {
         if t.needsYou { return .asking }
         if let job = Watch.running(jobs, domain: t.id) {
-            return .working(job.ask.nonEmpty.map { "\($0.prefix(60))" } ?? Watch.position(job))
+            // The whole ask: the cell keeps it to two lines and ends it with an ellipsis. Cut at
+            // sixty characters here it stopped mid-word with nothing after it ("and tell me wh").
+            return .working(job.ask.nonEmpty ?? Watch.position(job))
         }
         return .quiet("Nothing to do")
     }

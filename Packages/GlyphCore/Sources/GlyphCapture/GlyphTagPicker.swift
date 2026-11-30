@@ -77,11 +77,20 @@ public struct GlyphTagPicker: View {
             .padding(.horizontal, 14).frame(height: 44)
             .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 14, style: .continuous))
 
-            Text(typed.trimmingCharacters(in: .whitespaces).isEmpty
-                 ? "Your tags \u{00b7} \(tags.count)" : "\(matching.count) of \(tags.count)")
+            // How many are picked, beside how many there are (Fru, 2026-11-24: "Show number of
+            // selected tags"): with several picked and the list long, the ticks scroll out of sight.
+            Text((typed.trimmingCharacters(in: .whitespaces).isEmpty
+                  ? "\(mark == .domain ? "Your domains" : "Your tags") \u{00b7} \(tags.count)" : "\(matching.count) of \(tags.count)")
+                 + (on.isEmpty ? "" : " \u{00b7} \(on.count) selected"))
                 .font(.system(size: 11.5, weight: .semibold)).tracking(0.5).textCase(.uppercase)
                 .foregroundStyle(tint)
                 .accessibilityIdentifier("tag.count")
+
+            // The picked ones on their own, above the list (Fru, 2026-11-27: "if I had 7 tags selected,
+            // I kind of have to scroll to figure out which one was selected ... if I want to unselect
+            // everything ... or if I just want to see just the selected tags"). A tap on a chip takes
+            // it off; Clear takes them all off. The list keeps its order, so nothing jumps under a finger.
+            if !on.isEmpty { picked }
 
             if let add, !exists, !typed.trimmingCharacters(in: .whitespaces).isEmpty {
                 Button {
@@ -101,6 +110,37 @@ public struct GlyphTagPicker: View {
             }
             ForEach(matching) { row($0) }
         }
+    }
+
+    /// The picked ones, in the list's order, as green chips with an x, and Clear at the end.
+    private var picked: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(tags.filter { on.contains($0.id) }) { t in
+                    Button { withAnimation(.snappy) { _ = on.remove(t.id) } } label: {
+                        GlyphTagPill(t.name, on: true, all: mark == .domain, tint: tint, removable: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("tag.on." + t.id)
+                    .accessibilityLabel("Remove \(shown(t.name))")
+                }
+                Button { withAnimation(.snappy) { on.removeAll() } } label: {
+                    Text("Clear").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(tint)
+                        .padding(.horizontal, 12).frame(height: 42).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("tag.clear")
+                .accessibilityLabel("Clear all \(on.count) selected")
+            }
+        }
+        .scrollClipDisabled()
+    }
+
+    /// A tag is written in proper case, as everywhere a tag is drawn; a row that is not a tag
+    /// (a vault domain) is written as given.
+    private func shown(_ name: String) -> String {
+        if case .tag = mark { return GlyphTags.display(name) }
+        return name
     }
 
     /// The family's `#` for a tag, and a plain mark for rows that are not tags: the hash means
@@ -123,7 +163,7 @@ public struct GlyphTagPicker: View {
             HStack(alignment: .top, spacing: 10) {
                 leadingMark(t.name)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(t.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
+                    Text(shown(t.name)).font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
                     if let covers = t.covers, !covers.isEmpty {
                         Text(covers).font(.system(size: 12)).lineSpacing(4).foregroundStyle(.secondary).lineLimit(2)
                     }
@@ -137,7 +177,7 @@ public struct GlyphTagPicker: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("tag." + t.id)
-        .accessibilityLabel(t.name)
+        .accessibilityLabel(shown(t.name))
         .accessibilityAddTraits(here ? .isSelected : [])
     }
 }

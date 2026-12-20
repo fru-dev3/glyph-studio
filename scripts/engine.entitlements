@@ -4,7 +4,5 @@
 <dict>
   <!-- Glyph Engine is a compiled JavaScript runtime: it needs JIT under the hardened runtime. -->
   <key>com.apple.security.cs.allow-jit</key><true/>
-  <!-- It starts a browser helper and passes PLAYWRIGHT_BROWSERS_PATH across the spawn. -->
-  <key>com.apple.security.cs.allow-dyld-environment-variables</key><true/>
 </dict>
 </plist>

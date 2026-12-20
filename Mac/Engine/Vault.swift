@@ -65,8 +65,13 @@ enum Vault {
     /// them projects), addressed as `mission/<slug>` and kept in `data/missions/<slug>/` with its own
     /// threads (the owner, 2026-11-26: "a collection of bots to work on a particular mission").
     static func agentDir(_ slug: String, root: URL = Vault.root) -> URL {
-        if let team = Teams.slug(slug) { return root.appending(path: "data/missions/\(team)") }
-        return root.appending(path: "data/domains/\(slug)")
+        let safe: (String) -> String = { raw in
+            let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !s.isEmpty, !s.contains(".."), !s.contains("/"), !s.contains("\\"), !s.contains("\0") else { return "_invalid" }
+            return s
+        }
+        if let team = Teams.slug(slug) { return root.appending(path: "data/missions/\(safe(team))") }
+        return root.appending(path: "data/domains/\(safe(slug))")
     }
 
     /// A domain's task board: `memory/tasks.md` on a v4 domain, else `_tasks.md` (VAULT.md).

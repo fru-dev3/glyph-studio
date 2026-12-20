@@ -111,7 +111,43 @@ final class PhoneLink {
 
     // MARK: routes
 
+    /// Validates an agent or thread slug against path traversal and CLI flag injection.
+    nonisolated static func safeSlug(_ s: String) -> Bool {
+        guard !s.isEmpty, s.count <= 96, !s.hasPrefix("-"), !s.contains(".."), !s.contains("/"), !s.contains("\\"), !s.contains("\0") else { return false }
+        return s.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" || $0 == "." }
+    }
+
+    nonisolated static func safeAgentID(_ s: String) -> Bool {
+        if s.hasPrefix("mission/") { return safeSlug(String(s.dropFirst(8))) }
+        return safeSlug(s)
+    }
+
+    /// Blocks DNS rebinding and browser CSRF without breaking native iPhone/Mac clients:
+    /// native apps send no `Origin` header, send a numeric/local `Host` header, and send JSON.
+    nonisolated static func validHeaders(_ headers: [String: String], method: String) -> Bool {
+        if headers["origin"] != nil { return false }
+        if let sfs = headers["sec-fetch-site"]?.lowercased(), sfs == "cross-site" { return false }
+        if let hostRaw = headers["host"] {
+            let hostOnly: String
+            if hostRaw.hasPrefix("["), let end = hostRaw.firstIndex(of: "]") {
+                hostOnly = String(hostRaw[hostRaw.index(after: hostRaw.startIndex)..<end])
+            } else {
+                hostOnly = hostRaw.split(separator: ":").first.map(String.init) ?? ""
+            }
+            let low = hostOnly.lowercased()
+            let okHost = low == "localhost" || low.hasSuffix(".local") || low.hasSuffix(".ts.net") || allowed(low)
+            if !okHost { return false }
+        }
+        if method == "POST", let ct = headers["content-type"]?.lowercased(), !ct.contains("application/json") {
+            return false
+        }
+        return true
+    }
+
     private static func route(_ r: Request, _ c: NWConnection) async {
+        guard validHeaders(r.headers, method: r.method) else {
+            return send(c, status: 403, json: ["error": "forbidden"])
+        }
         let model = AppModel.shared
         switch (r.method, r.path) {
         case ("GET", "/health"):
@@ -132,16 +168,21 @@ final class PhoneLink {
             send(c, json: rows)
         case ("GET", "/thread"):
             let agent = r.query["agent"] ?? AppModel.chiefID
+            guard safeAgentID(agent) else { return send(c, status: 400, json: ["error": "bad agent"]) }
+            if let tid = r.query["id"], !safeSlug(tid) { return send(c, status: 400, json: ["error": "bad thread"]) }
             send(c, json: thread(agent, id: r.query["id"]))
         case ("GET", "/threads"):
             // Every conversation with this agent, newest first, to reopen one or start another.
             let agent = r.query["agent"] ?? AppModel.chiefID
+            guard safeAgentID(agent) else { return send(c, status: 400, json: ["error": "bad agent"]) }
             let iso = ISO8601DateFormatter()
             send(c, json: Threads.all(agent).map { ["id": $0.id, "at": iso.string(from: $0.at), "title": $0.title] })
         case ("POST", "/chat"):
             await chat(r, c)
         case ("GET", "/profile"):
-            send(c, json: profile(r.query["agent"] ?? AppModel.chiefID))
+            let agent = r.query["agent"] ?? AppModel.chiefID
+            guard safeAgentID(agent) else { return send(c, status: 400, json: ["error": "bad agent"]) }
+            send(c, json: profile(agent))
         case ("GET", "/crm/names"):
             // The register's tags, in the shape the hub answers this path with, so the phone's
             // GlyphTags reads either. Tags only: people and places are Glyph CRM's to serve.
@@ -158,7 +199,7 @@ final class PhoneLink {
             head(c, status: 200, type: Attachments.isImage(rel) ? "image/\((rel as NSString).pathExtension.lowercased())" : "application/octet-stream", length: data.count)
             c.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in c.cancel() })
         case ("POST", "/save"):
-            guard let agent = r.body["agent"] as? String, let text = (r.body["text"] as? String)?.nonEmpty else { return send(c, status: 400, json: ["error": "agent and text"]) }
+            guard let agent = r.body["agent"] as? String, safeAgentID(agent), let text = (r.body["text"] as? String)?.nonEmpty else { return send(c, status: 400, json: ["error": "agent and text"]) }
             do {
                 // Where and on what the phone said it: its own device and place, never this Mac's.
                 let device = (r.body["device"] as? String)?.nonEmpty ?? "iPhone"
@@ -185,13 +226,14 @@ final class PhoneLink {
                 send(c, json: ["notes": model.team(id)?.notes ?? ""])
             } catch { send(c, status: 500, json: ["error": error.localizedDescription]) }
         case ("POST", "/rename"):
-            guard let agent = r.body["agent"] as? String, let id = r.body["thread"] as? String,
+            guard let agent = r.body["agent"] as? String, safeAgentID(agent),
+                  let id = r.body["thread"] as? String, safeSlug(id),
                   let title = (r.body["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty
             else { return send(c, status: 400, json: ["error": "agent, thread, title"]) }
-            do { _ = try await Engine.run(["thread-title", agent, id, "--text", title, "--json"]); send(c, json: ["ok": true]) }
+            do { _ = try await Engine.run(["thread-title", "--", agent, id, "--text", title, "--json"]); send(c, json: ["ok": true]) }
             catch { send(c, status: 500, json: ["error": error.localizedDescription]) }
         case ("POST", "/undo"):
-            guard let id = r.body["id"] as? String else { return send(c, status: 400, json: ["error": "id"]) }
+            guard let id = r.body["id"] as? String, safeSlug(id) else { return send(c, status: 400, json: ["error": "id"]) }
             do { try await Turn.undo(Turn.Told(id: id, kind: "", text: "", domain: "", where: "")); send(c, json: ["ok": true]) }
             catch { send(c, status: 500, json: ["error": error.localizedDescription]) }
         default:
@@ -244,7 +286,7 @@ final class PhoneLink {
 
     /// One chat turn for the phone, streamed back as it happens.
     private static func chat(_ r: Request, _ c: NWConnection) async {
-        guard let agent = (r.body["agent"] as? String)?.nonEmpty, let text = (r.body["text"] as? String)?.nonEmpty else {
+        guard let agent = (r.body["agent"] as? String)?.nonEmpty, safeAgentID(agent), let text = (r.body["text"] as? String)?.nonEmpty else {
             return send(c, status: 400, json: ["error": "agent and text"])
         }
         let chosen = (r.body["sources"] as? [String]).map { Set($0.compactMap(SourceID.init(rawValue:))) } ?? Sources.relevant(text, agent: agent)
@@ -305,6 +347,7 @@ final class PhoneLink {
         var method: String
         var path: String
         var query: [String: String]
+        var headers: [String: String]
         var body: [String: Any]
 
         static func read(_ c: NWConnection, buffer: Data = Data(), done: @escaping @Sendable (Request?) -> Void) {
@@ -321,17 +364,30 @@ final class PhoneLink {
         /// Nil until the headers and the whole body are in.
         static func parse(_ data: Data) -> Request? {
             guard let split = data.range(of: Data("\r\n\r\n".utf8)) else { return nil }
-            let head = String(decoding: data[..<split.lowerBound], as: UTF8.self).split(separator: "\r\n").map(String.init)
+            let head = String(decoding: data[..<split.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
             let first = head.first?.split(separator: " ").map(String.init) ?? []
             guard first.count >= 2 else { return nil }
-            let length = head.dropFirst().first { $0.lowercased().hasPrefix("content-length:") }
-                .flatMap { Int($0.split(separator: ":")[1].trimmingCharacters(in: .whitespaces)) } ?? 0
+            var headers: [String: String] = [:]
+            for line in head.dropFirst() {
+                if let idx = line.firstIndex(of: ":") {
+                    let k = line[..<idx].trimmingCharacters(in: .whitespaces).lowercased()
+                    let v = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
+                    if !k.isEmpty { headers[k] = v }
+                }
+            }
+            let length: Int
+            if let rawLen = headers["content-length"] {
+                guard let parsed = Int(rawLen), parsed >= 0, parsed < 30_000_000 else { return nil }
+                length = parsed
+            } else {
+                length = 0
+            }
             let body = data[split.upperBound...]
             guard body.count >= length else { return nil }
             let comps = URLComponents(string: first[1])
             let query = Dictionary((comps?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
             let obj = length > 0 ? (try? JSONSerialization.jsonObject(with: body.prefix(length))) as? [String: Any] : nil
-            return Request(method: first[0], path: comps?.path ?? first[1], query: query, body: obj ?? [:])
+            return Request(method: first[0], path: comps?.path ?? first[1], query: query, headers: headers, body: obj ?? [:])
         }
     }
 

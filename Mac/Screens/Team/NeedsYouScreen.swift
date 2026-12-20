@@ -31,7 +31,7 @@ struct NeedsYouScreen: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        ForEach(asks) { a in ApprovalCard(ask: a, label: label(a), sources: false) }
+                        ForEach(asks) { a in ApprovalCard(ask: a, label: label(a), sources: true) }
                     }
                     .column()
                     .padding(.vertical, 24)

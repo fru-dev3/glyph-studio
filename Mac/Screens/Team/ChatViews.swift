@@ -391,6 +391,7 @@ struct ApprovalCard: View {
     var sources = true
     @Environment(AppModel.self) private var model
     @State private var answering = false
+    @State private var confirming = false
     @State private var draft = ""
     private var state: TeamState { TeamState.shared }
 
@@ -401,7 +402,7 @@ struct ApprovalCard: View {
                 Label(outcome, systemImage: "checkmark.circle.fill").font(.ui(13.5, .medium)).foregroundStyle(Ink.greenText)
                     .padding(.top, 12)
             } else if buttons {
-                if answering { answerField } else { row }
+                if answering { answerField } else if confirming { confirmView } else { row }
             }
             if let f = state.failures[ask.id] {
                 Text(f).font(.ui(13)).foregroundStyle(Ink.warn).padding(.top, 8).fixedSize(horizontal: false, vertical: true)
@@ -444,10 +445,41 @@ struct ApprovalCard: View {
         .padding(.top, 12)
     }
 
+    private var needsConfirm: Bool { ask.style == .allow || ask.style == .book }
+
+    private var confirmView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(ask.style == .allow ? "Confirm external action" : "Confirm before proceeding")
+                .font(.ui(12.5, .semibold)).foregroundStyle(Ink.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Domain: \(ask.domain.capitalized)").font(.ui(12.5)).foregroundStyle(Ink.secondary)
+                if let due = ask.due, !due.isEmpty {
+                    Text("Date: \(due)").font(.ui(12.5)).foregroundStyle(Ink.secondary)
+                }
+                Text("Action: \(ask.summary)").font(.ui(12.5)).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.surface))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Ink.border))
+            HStack(spacing: 8) {
+                PillButton(title: "Confirm: \(ask.primary)", primary: true, id: "\(key):Confirm") {
+                    confirming = false
+                    state.answer(ask, .yes)
+                }
+                PillButton(title: "Cancel", id: "\(key):CancelConfirm") { confirming = false }
+                if state.busy.contains(ask.id) { ProgressView().controlSize(.small).padding(.leading, 4) }
+            }
+        }
+        .padding(.top, 10)
+        .disabled(state.busy.contains(ask.id))
+    }
+
     private func primary() {
         switch ask.style {
         case .question: answering = true
         case .loop: model.go(.chat(ask.domain))
+        case .allow, .book: confirming = true
         default: state.answer(ask, .yes)
         }
     }

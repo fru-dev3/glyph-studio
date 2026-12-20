@@ -50,6 +50,7 @@ Windows installer is attached to the 1.4.7 release as it was and gets no further
 
 ## Versions
 
+- **1.4.8** Approval cards now display their source trail, and consequential allow/book actions in chat require inline confirmation before executing.
 - **1.4.7** Glyph Bot is now a native Mac app, built with Swift and SwiftUI. The earlier app (0.4.x) is retired and its source is kept on the tauri branch. Windows: the last build of the earlier app is attached to this release and gets no further updates.
 
 ## License

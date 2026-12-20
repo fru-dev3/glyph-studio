@@ -11,8 +11,8 @@ settings:
   base:
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.4.7"
-    CURRENT_PROJECT_VERSION: "18"
+    MARKETING_VERSION: "1.4.8"
+    CURRENT_PROJECT_VERSION: "19"
 targets:
   Studio: # Glyph Bot on the Mac: the agentic harness over the vault and the Glyph apps
     type: application

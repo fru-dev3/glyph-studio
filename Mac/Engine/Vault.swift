@@ -3,8 +3,8 @@ import Foundation
 /// The vault Studio works on. Two modes:
 /// - demo: Studio's own copy of the made-up demo vault in Application Support (tests and screenshots);
 ///   the engine gets its own config folder there and the owner's real vault is refused.
-/// - yours (the default when one is set up): the vault in ~/.prevail/config.json (vaultPath), the one every Glyph app uses. Studio only
-///   reads its files; every write goes through Glyph Engine (`prevail chat`, `prevail tell`), whose
+/// - yours (the default when one is set up): the vault in ~/.glyph/config.json (vaultPath), the one every Glyph app uses. Glyph Bot only
+///   reads its files; every write goes through Glyph Engine (`glyph-bot chat`, `glyph-bot tell`), whose
 ///   ledgers keep a receipt of each one.
 /// STUDIO_VAULT (tests) pins a folder and implies demo rules.
 enum Vault {
@@ -23,10 +23,10 @@ enum Vault {
         return StudioPaths.realVault != nil ? .yours : .demo
     }
 
-    /// Switches modes. Choosing yours needs a vault in ~/.prevail/config.json.
+    /// Switches modes. Choosing yours needs a vault in ~/.glyph/config.json.
     static func set(mode: Mode) throws {
         if mode == .yours, StudioPaths.realVault == nil {
-            throw EngineError(message: "No vault is set up yet. Glyph Bot reads the vault path from ~/.prevail/config.json.")
+            throw EngineError(message: "No vault is set up yet. Glyph Bot reads the vault path from ~/.glyph/config.json.")
         }
         try FileManager.default.createDirectory(at: StudioPaths.support, withIntermediateDirectories: true)
         try mode.rawValue.write(to: StudioPaths.support.appending(path: "vault-mode.txt"), atomically: true, encoding: .utf8)

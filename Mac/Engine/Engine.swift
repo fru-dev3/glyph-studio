@@ -219,9 +219,9 @@ enum StudioPaths {
     }
     static var engineConfig: URL { support.appending(path: "engine") }
 
-    /// The owner's real vault (from Glyph's config), which Studio must never use.
+    /// The owner's real vault (from Glyph's config), which Glyph Bot must never use in demo mode.
     static var realVault: URL? {
-        let config = URL.homeDirectory.appending(path: ".prevail/config.json")
+        let config = URL.homeDirectory.appending(path: ".glyph/config.json")
         guard let data = try? Data(contentsOf: config),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let p = obj["vaultPath"] as? String, !p.isEmpty else { return nil }

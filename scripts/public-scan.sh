@@ -24,7 +24,7 @@ typeset -A cls   # lowercased pattern -> class
 add() { local c=$1 p=${2:l}; (( ${#p} >= 4 )) && [[ -z ${cls[$p]:-} ]] && cls[$p]=$c; return 0 }
 u=${USER:-$(id -un)}
 add "user-name path" "/Users/$u"; add "user-name path" "-Users-$u-"; add "home folder" "$HOME"
-cfg=~/.prevail/config.json
+cfg=~/.glyph/config.json
 if [[ -f $cfg ]]; then
   vp=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("vaultPath",""))' "$cfg" 2>/dev/null)
   [[ -n $vp ]] && add "vault folder name" "${vp:t}"

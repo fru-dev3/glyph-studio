@@ -39,6 +39,15 @@ if [[ -f $env ]]; then
   vh=$(awk -F= '/^GLYPH_VAULT_URL=/{sub(/^[^=]*=/,""); gsub(/["'"'"' ]/,""); sub(/^[a-z]+:\/\//,""); sub(/[\/:].*/,""); print}' "$env")
   add "tailnet" "$tn"; add "vault host" "$vh"
 fi
+mjson=~/.config/glyph/spaces/machines.json
+if [[ -f $mjson ]]; then
+  while IFS= read -r mid; do add "fleet machine" "$mid"; done < <(
+    python3 -I -c 'import json,sys
+for k,v in json.load(open(sys.argv[1])).get("machines",{}).items():
+  print(k)
+  if isinstance(v,dict) and v.get("host"): print(v["host"])' "$mjson" 2>/dev/null
+  )
+fi
 add "email address" "@gm""ail.com"
 
 pats=$(mktemp); for p in ${(k)cls}; do print -r -- "$p" >> $pats; done

@@ -1,8 +1,9 @@
-> **Glyph Bot is part of Glyph**, the apps by fru.dev for your AI agents.
+> **Glyph Bot is retired as of December 23, 2026.** It gets no further updates. The last version, 1.4.8, stays
+> available below, and the code stays here under the MIT License.
 >
-> **Glyph Native** installs every Glyph app and keeps them up to date: [Download for Mac](https://github.com/fru-dev3/glyph-studio/releases/download/native/Glyph-Native.dmg) · [glyph.fru.dev](https://glyph.fru.dev/?from=bot-readme)
->
-> **Glyph Jot** types what you say anywhere on your Mac and records meetings: [glyph.fru.dev/jot](https://glyph.fru.dev/jot?from=bot-readme)
+> **This repository stays open:** the other [Glyph](https://glyph.fru.dev/?from=bot-readme) apps are downloaded from its
+> [releases](https://github.com/fru-dev3/glyph-studio/releases). Start with
+> [Glyph Native for Mac](https://github.com/fru-dev3/glyph-studio/releases/download/native/Glyph-Native.dmg), which installs them and keeps them up to date.
 
 <h1 align="center">Glyph Bot</h1>
 
@@ -10,7 +11,6 @@
 
 <p align="center">
   <a href="https://github.com/fru-dev3/glyph-studio/releases/latest/download/Glyph-Bot.dmg">Download for Mac</a> ·
-  <a href="https://glyph.fru.dev/bot">glyph.fru.dev/bot</a> ·
   <a href="#build-from-source">Build from source</a>
 </p>
 
@@ -22,8 +22,7 @@ with Undo. It runs on your Mac, in light and dark, and has a demo vault of made-
 
 ## Install
 
-The easiest way is Glyph Native, which installs Glyph Bot and keeps it up to date.
-Or [download Glyph-Bot.dmg](https://github.com/fru-dev3/glyph-studio/releases/latest/download/Glyph-Bot.dmg),
+[Download Glyph-Bot.dmg](https://github.com/fru-dev3/glyph-studio/releases/latest/download/Glyph-Bot.dmg),
 open it and drag Glyph Bot to Applications. It is signed and notarized by Apple and needs macOS 26.
 
 The Glyph Engine is inside the app. Its source is [fru-dev3/glyph-engine](https://github.com/fru-dev3/glyph-engine).
@@ -50,6 +49,7 @@ Windows installer is attached to the 1.4.7 release as it was and gets no further
 
 ## Versions
 
+- **Retired** on December 23, 2026. 1.4.8 is the last version.
 - **1.4.8** Approval cards now display their source trail, and consequential allow/book actions in chat require inline confirmation before executing.
 - **1.4.7** Glyph Bot is now a native Mac app, built with Swift and SwiftUI. The earlier app (0.4.x) is retired and its source is kept on the tauri branch. Windows: the last build of the earlier app is attached to this release and gets no further updates.
 
